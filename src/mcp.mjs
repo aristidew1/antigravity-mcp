@@ -56,7 +56,9 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
   }
 
   const rl = readline.createInterface({ input: process.stdin });
-  rl.on("line", (line) => {
+  rl.on("line", (raw) => {
+    // Windows PowerShell 5.1 prefixes piped input with a UTF-8 BOM.
+    const line = raw.replace(/^﻿/, "");
     if (!line.trim()) return;
     let msg;
     try {
