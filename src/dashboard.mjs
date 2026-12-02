@@ -189,6 +189,7 @@ async function refresh(){
       el("td",{},el("div",{text:j.model}),j.servedBy?el("div",{class:"dim",text:"served: "+j.servedBy}):null,j.council?el("div",{class:"dim",text:(j.role||"")+" · "+j.council}):null),
       el("td",{text:j.prompt}),el("td",{class:"mono dim",text:j.cwd||""}),el("td",{class:"dim",text:dur(j.startedAt||j.createdAt,j.finishedAt)}));
       tr.onclick=()=>{selected=j.id;show(j.id);refresh()};tb.append(tr)}
+    if(!jobs.length)tb.append(el("tr",{},el("td",{colSpan:5,class:"dim",text:"No jobs yet. They appear here as soon as an MCP client starts one."})));
     document.getElementById("updated").textContent="updated "+new Date().toLocaleTimeString();
     if(selected)show(selected);
   }catch(e){document.getElementById("updated").textContent="offline ("+e+")"}
