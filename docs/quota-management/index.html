@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Antigravity quota monitoring and quota-aware routing</title>
+<meta name="description" content="How Google Antigravity quotas work (Gemini pool and Claude/GPT pool, 5-hour and weekly limits) and how antigravity-mcp monitors them, routes models automatically and falls back when a pool is exhausted.">
+<link rel="canonical" href="https://aristidew1.github.io/antigravity-mcp/quota-management/">
+<meta property="og:type" content="website"><meta property="og:title" content="Antigravity quota monitoring and quota-aware routing"><meta property="og:description" content="How Google Antigravity quotas work (Gemini pool and Claude/GPT pool, 5-hour and weekly limits) and how antigravity-mcp monitors them, routes models automatically and falls back when a pool is exhausted.">
+<meta property="og:url" content="https://aristidew1.github.io/antigravity-mcp/quota-management/"><meta property="og:image" content="https://aristidew1.github.io/antigravity-mcp/icon.png"><meta name="twitter:card" content="summary">
+<link rel="icon" href="../icon.png"><link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"antigravity-mcp","description":"How Google Antigravity quotas work (Gemini pool and Claude/GPT pool, 5-hour and weekly limits) and how antigravity-mcp monitors them, routes models automatically and falls back when a pool is exhausted.","codeRepository":"https://github.com/aristidew1/antigravity-mcp","programmingLanguage":"JavaScript","runtimePlatform":"Node.js","license":"https://opensource.org/licenses/MIT","version":"0.3.0","url":"https://aristidew1.github.io/antigravity-mcp/quota-management/","keywords":"Antigravity MCP, agy MCP, Google Antigravity, Gemini, Claude Code, Codex, Cursor, MCP server"}</script>
+</head><body>
+<header><div class="wrap"><a class="brand" href="https://aristidew1.github.io/antigravity-mcp/"><img src="../icon.png" alt="">antigravity-mcp</a><nav><a href="https://aristidew1.github.io/antigravity-mcp/">Home</a><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/">Claude Code</a><a href="https://aristidew1.github.io/antigravity-mcp/codex/">Codex</a><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/" aria-current="page">Quotas</a><a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">Benchmarks</a><a href="https://aristidew1.github.io/antigravity-mcp/windows/">Windows</a><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Comparison</a><a href="https://aristidew1.github.io/antigravity-mcp/alternatives/">Alternatives</a></nav></div></header>
+<main class="wrap"><h1>Antigravity quota monitoring and quota-aware routing</h1>
+<p class="lead">Antigravity meters usage in two separate pools: <strong>Gemini models</strong>, and <strong>Claude and GPT models</strong>. Each pool has a 5-hour limit and a weekly limit. When one pool is empty, agy fails with <code>RESOURCE_EXHAUSTED</code>, even if the other pool is nearly full.</p>
+<h2>See your quota</h2>
+<p><code>antigravity_models</code> returns the live model list, the remaining percentage of each window, the pool headroom (the lowest window per pool) and what <code>"auto"</code> would pick right now. From a terminal, run <code>node src/cli.mjs --check</code>. The dashboard shows the same as bars.</p>
+<pre><code class="lang-json">{
+  &quot;pool_headroom&quot;: { &quot;Gemini Models&quot;: 0, &quot;Claude and GPT models&quot;: 88 },
+  &quot;auto&quot;: { &quot;strong&quot;: &quot;claude-opus-5-5-high&quot;, &quot;fast&quot;: &quot;claude-sonnet-5-5-low&quot; }
+}</code></pre>
+<h2>Automatic routing</h2>
+<p>With <code>model: "auto"</code> (the default for new conversations), each run goes to the pool with the most headroom. Pools at 0% are skipped. Inside that pool, the server picks the strongest model, or with <code>prefer: "fast"</code> a lighter one. The choice and the reason come back in <code>routing</code>.</p>
+<h2>Fallback when a pool runs out</h2>
+<p>If a run fails because its pool is exhausted, and <code>fallback</code> is on (the default with <code>"auto"</code>), the server re-runs the task once on the best model of the other pool. The result says so in <code>fallback_from</code>, and <code>antigravity_job</code> on the first job follows it to the replacement. Without fallback, the error explains which pool is spent and which still has quota.</p>
+<h2>Councils</h2>
+<p><code>antigravity_council</code> picks one strong model per pool by default, skipping pools that are empty. So a council keeps working when half your quota is gone.</p></main>
+<footer><div class="wrap">antigravity-mcp 0.3.0 · MIT · <a href="https://github.com/aristidew1/antigravity-mcp">GitHub</a> · <a href="https://aristidew1.github.io/antigravity-mcp/llms.txt">llms.txt</a> · An unofficial community project, not affiliated with Google or Anthropic.</div></footer>
+</body></html>

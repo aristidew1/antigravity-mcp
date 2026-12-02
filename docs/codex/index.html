@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Antigravity MCP for OpenAI Codex: use Gemini 4 from Codex</title>
+<meta name="description" content="Register the Google Antigravity MCP server in OpenAI Codex (config.toml) and delegate tasks to Gemini 4 or Claude through the agy CLI, with quota routing and worktree isolation.">
+<link rel="canonical" href="https://aristidew1.github.io/antigravity-mcp/codex/">
+<meta property="og:type" content="website"><meta property="og:title" content="Antigravity MCP for OpenAI Codex: use Gemini 4 from Codex"><meta property="og:description" content="Register the Google Antigravity MCP server in OpenAI Codex (config.toml) and delegate tasks to Gemini 4 or Claude through the agy CLI, with quota routing and worktree isolation.">
+<meta property="og:url" content="https://aristidew1.github.io/antigravity-mcp/codex/"><meta property="og:image" content="https://aristidew1.github.io/antigravity-mcp/icon.png"><meta name="twitter:card" content="summary">
+<link rel="icon" href="../icon.png"><link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"antigravity-mcp","description":"Register the Google Antigravity MCP server in OpenAI Codex (config.toml) and delegate tasks to Gemini 4 or Claude through the agy CLI, with quota routing and worktree isolation.","codeRepository":"https://github.com/aristidew1/antigravity-mcp","programmingLanguage":"JavaScript","runtimePlatform":"Node.js","license":"https://opensource.org/licenses/MIT","version":"0.3.0","url":"https://aristidew1.github.io/antigravity-mcp/codex/","keywords":"Antigravity MCP, agy MCP, Google Antigravity, Gemini, Claude Code, Codex, Cursor, MCP server"}</script>
+</head><body>
+<header><div class="wrap"><a class="brand" href="https://aristidew1.github.io/antigravity-mcp/"><img src="../icon.png" alt="">antigravity-mcp</a><nav><a href="https://aristidew1.github.io/antigravity-mcp/">Home</a><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/">Claude Code</a><a href="https://aristidew1.github.io/antigravity-mcp/codex/" aria-current="page">Codex</a><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">Quotas</a><a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">Benchmarks</a><a href="https://aristidew1.github.io/antigravity-mcp/windows/">Windows</a><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Comparison</a><a href="https://aristidew1.github.io/antigravity-mcp/alternatives/">Alternatives</a></nav></div></header>
+<main class="wrap"><h1>Antigravity MCP for OpenAI Codex: use Gemini 4 from Codex</h1>
+<p class="lead">OpenAI Codex speaks MCP, so it can drive Google Antigravity through antigravity-mcp. You can then compare Codex with Gemini 4 on the same task, or hand Gemini the work your Codex quota should not pay for.</p>
+<h2>Register the server</h2>
+<pre><code class="lang-bash">git clone https://github.com/aristidew1/antigravity-mcp
+node antigravity-mcp/src/cli.mjs install --client codex</code></pre>
+<p>This adds a table to <code>~/.codex/config.toml</code>, after backing the file up. It never edits a file it cannot parse safely. To add it by hand:</p>
+<pre><code class="lang-toml">[mcp_servers.antigravity]
+command = &quot;node&quot;
+args = [&quot;/absolute/path/to/antigravity-mcp/src/cli.mjs&quot;]</code></pre>
+<h2>Use it</h2>
+<p>Restart Codex, then ask for things like <em>"use antigravity_task to get Gemini's review of this diff"</em>. Long runs return a <code>job_id</code>. Collect it with a single <code>antigravity_job</code> call: it blocks until the run finishes, so there is no polling loop. Jobs survive a Codex restart.</p>
+<h2>Why route through Antigravity</h2>
+<ul>
+<li>A second model family for reviews: Gemini or Claude reviewing Codex's work.</li>
+<li>Separate quota: Antigravity runs count against your Antigravity plan, not your Codex quota.</li>
+<li>Isolation: <code>isolation: "worktree"</code> keeps each agent on its own branch.</li>
+</ul></main>
+<footer><div class="wrap">antigravity-mcp 0.3.0 · MIT · <a href="https://github.com/aristidew1/antigravity-mcp">GitHub</a> · <a href="https://aristidew1.github.io/antigravity-mcp/llms.txt">llms.txt</a> · An unofficial community project, not affiliated with Google or Anthropic.</div></footer>
+</body></html>

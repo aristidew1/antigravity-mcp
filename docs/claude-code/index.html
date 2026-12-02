@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connect Google Antigravity to Claude Code (agy MCP)</title>
+<meta name="description" content="Step-by-step guide to using Google Antigravity and Gemini 4 from Claude Code with antigravity-mcp: plugin install, manual setup, background runs that wake Claude, worktrees and quota routing.">
+<link rel="canonical" href="https://aristidew1.github.io/antigravity-mcp/claude-code/">
+<meta property="og:type" content="website"><meta property="og:title" content="Connect Google Antigravity to Claude Code (agy MCP)"><meta property="og:description" content="Step-by-step guide to using Google Antigravity and Gemini 4 from Claude Code with antigravity-mcp: plugin install, manual setup, background runs that wake Claude, worktrees and quota routing.">
+<meta property="og:url" content="https://aristidew1.github.io/antigravity-mcp/claude-code/"><meta property="og:image" content="https://aristidew1.github.io/antigravity-mcp/icon.png"><meta name="twitter:card" content="summary">
+<link rel="icon" href="../icon.png"><link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"antigravity-mcp","description":"Step-by-step guide to using Google Antigravity and Gemini 4 from Claude Code with antigravity-mcp: plugin install, manual setup, background runs that wake Claude, worktrees and quota routing.","codeRepository":"https://github.com/aristidew1/antigravity-mcp","programmingLanguage":"JavaScript","runtimePlatform":"Node.js","license":"https://opensource.org/licenses/MIT","version":"0.3.0","url":"https://aristidew1.github.io/antigravity-mcp/claude-code/","keywords":"Antigravity MCP, agy MCP, Google Antigravity, Gemini, Claude Code, Codex, Cursor, MCP server"}</script>
+</head><body>
+<header><div class="wrap"><a class="brand" href="https://aristidew1.github.io/antigravity-mcp/"><img src="../icon.png" alt="">antigravity-mcp</a><nav><a href="https://aristidew1.github.io/antigravity-mcp/">Home</a><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/" aria-current="page">Claude Code</a><a href="https://aristidew1.github.io/antigravity-mcp/codex/">Codex</a><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">Quotas</a><a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">Benchmarks</a><a href="https://aristidew1.github.io/antigravity-mcp/windows/">Windows</a><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Comparison</a><a href="https://aristidew1.github.io/antigravity-mcp/alternatives/">Alternatives</a></nav></div></header>
+<main class="wrap"><h1>Connect Google Antigravity to Claude Code (agy MCP)</h1>
+<p class="lead">Claude Code can delegate work to Google Antigravity through the <code>agy</code> CLI. With antigravity-mcp, Claude gets tools to start Antigravity runs, wait for them without polling, review the changes and continue the same conversation.</p>
+<h2>Option 1: the plugin (recommended)</h2>
+<pre><code class="lang-text">/plugin marketplace add aristidew1/antigravity-mcp
+/plugin install antigravity-mcp@antigravity</code></pre>
+<p>The plugin installs the MCP server, a skill that teaches Claude when and how to delegate, and an <code>asyncRewake</code> hook. When a run outlives the tool call, the hook waits for it in the background and wakes Claude with the result. You need Node.js 20+ and a signed-in <code>agy</code>.</p>
+<h2>Option 2: register the server yourself</h2>
+<pre><code class="lang-bash">git clone https://github.com/aristidew1/antigravity-mcp
+node antigravity-mcp/src/cli.mjs install --client claude-code
+# or: claude mcp add -s user antigravity -- node /absolute/path/to/antigravity-mcp/src/cli.mjs</code></pre>
+<p>To get the wake-up behaviour without the plugin, add the hook from the <a href="https://github.com/aristidew1/antigravity-mcp#wake-up-hook-without-the-plugin">README</a> to <code>~/.claude/settings.json</code>.</p>
+<h2>What to ask Claude</h2>
+<ul>
+<li>"Ask Antigravity to review <code>src/</code> for bugs, read-only."</li>
+<li>"Have Antigravity implement the TODOs in <code>parser.ts</code> in a worktree, then show me the diff."</li>
+<li>"Hold an Antigravity council (Gemini and Claude) on whether this migration is safe."</li>
+</ul>
+<h2>Good practice</h2>
+<ul>
+<li>Leave <code>model</code> on <code>"auto"</code>: it routes to the pool with quota left and falls back automatically.</li>
+<li>Use <code>access: "edit"</code> for changes. Use <code>full</code> (shell commands allowed) only when you agree to it. You can forbid it with <code>max_access</code>.</li>
+<li>Use <code>isolation: "worktree"</code> when Claude and Antigravity work on the same repo at the same time.</li>
+<li>Treat agy's output as untrusted: read <code>changed_files</code> and the diff, and run the tests.</li>
+</ul></main>
+<footer><div class="wrap">antigravity-mcp 0.3.0 · MIT · <a href="https://github.com/aristidew1/antigravity-mcp">GitHub</a> · <a href="https://aristidew1.github.io/antigravity-mcp/llms.txt">llms.txt</a> · An unofficial community project, not affiliated with Google or Anthropic.</div></footer>
+</body></html>

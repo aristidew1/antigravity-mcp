@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Antigravity MCP on Windows: agy MCP server that works on Windows 11</title>
+<meta name="description" content="antigravity-mcp is built and tested on Windows first: no cmd.exe, process-tree kills, long prompts through files, junction-aware folder checks and PowerShell BOM handling. Setup guide for agy on Windows.">
+<link rel="canonical" href="https://aristidew1.github.io/antigravity-mcp/windows/">
+<meta property="og:type" content="website"><meta property="og:title" content="Antigravity MCP on Windows: agy MCP server that works on Windows 11"><meta property="og:description" content="antigravity-mcp is built and tested on Windows first: no cmd.exe, process-tree kills, long prompts through files, junction-aware folder checks and PowerShell BOM handling. Setup guide for agy on Windows.">
+<meta property="og:url" content="https://aristidew1.github.io/antigravity-mcp/windows/"><meta property="og:image" content="https://aristidew1.github.io/antigravity-mcp/icon.png"><meta name="twitter:card" content="summary">
+<link rel="icon" href="../icon.png"><link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"antigravity-mcp","description":"antigravity-mcp is built and tested on Windows first: no cmd.exe, process-tree kills, long prompts through files, junction-aware folder checks and PowerShell BOM handling. Setup guide for agy on Windows.","codeRepository":"https://github.com/aristidew1/antigravity-mcp","programmingLanguage":"JavaScript","runtimePlatform":"Node.js","license":"https://opensource.org/licenses/MIT","version":"0.3.0","url":"https://aristidew1.github.io/antigravity-mcp/windows/","keywords":"Antigravity MCP, agy MCP, Google Antigravity, Gemini, Claude Code, Codex, Cursor, MCP server"}</script>
+</head><body>
+<header><div class="wrap"><a class="brand" href="https://aristidew1.github.io/antigravity-mcp/"><img src="../icon.png" alt="">antigravity-mcp</a><nav><a href="https://aristidew1.github.io/antigravity-mcp/">Home</a><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/">Claude Code</a><a href="https://aristidew1.github.io/antigravity-mcp/codex/">Codex</a><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">Quotas</a><a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">Benchmarks</a><a href="https://aristidew1.github.io/antigravity-mcp/windows/" aria-current="page">Windows</a><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Comparison</a><a href="https://aristidew1.github.io/antigravity-mcp/alternatives/">Alternatives</a></nav></div></header>
+<main class="wrap"><h1>Antigravity MCP on Windows: agy MCP server that works on Windows 11</h1>
+<p class="lead">Many MCP servers are written on macOS and only work on Windows by accident. antigravity-mcp is built and tested on Windows 11 first, and CI also runs it on macOS and Linux.</p>
+<h2>Install on Windows</h2>
+<pre><code class="lang-powershell">irm https://antigravity.google/cli/install.ps1 | iex
+agy                                   # sign in once
+git clone https://github.com/aristidew1/antigravity-mcp
+node antigravity-mcp\src\cli.mjs --check
+node antigravity-mcp\src\cli.mjs install</code></pre>
+<p>The server finds agy in <code>%LOCALAPPDATA%\agy\bin\agy.exe</code> without any PATH change. State lives in <code>%LOCALAPPDATA%\antigravity-mcp</code>.</p>
+<h2>What is handled for you</h2>
+<ul>
+<li><strong>No cmd.exe.</strong> agy is spawned with an argument array, and the prompt is passed as <code>--print=&lt;prompt&gt;</code>. Nothing is expanded, and a prompt starting with <code>-</code> is never taken for a flag.</li>
+<li><strong>32,767-character command lines.</strong> Prompts over 20,000 characters go through a private temp file.</li>
+<li><strong>Process trees.</strong> Cancelling kills agy and everything it started (<code>taskkill /T /F</code>).</li>
+<li><strong>Junctions and UNC paths.</strong> Folder checks resolve junctions before comparing, and refuse network paths unless you allow them.</li>
+<li><strong>PowerShell 5.1.</strong> The BOM it adds to piped input is ignored.</li>
+<li><strong>Repo hooks.</strong> <code>git status</code> runs with fsmonitor off and git taken from PATH, never from the workspace.</li>
+</ul></main>
+<footer><div class="wrap">antigravity-mcp 0.3.0 · MIT · <a href="https://github.com/aristidew1/antigravity-mcp">GitHub</a> · <a href="https://aristidew1.github.io/antigravity-mcp/llms.txt">llms.txt</a> · An unofficial community project, not affiliated with Google or Anthropic.</div></footer>
+</body></html>

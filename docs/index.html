@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Google Antigravity MCP server for Claude Code, Codex and Cursor</title>
+<meta name="description" content="antigravity-mcp is an open-source MCP server for the Google Antigravity CLI (agy). Delegate coding tasks to Gemini 4, Claude or GPT from Claude Code, Codex, Cursor or any MCP client, with quota-aware routing and crash-safe jobs.">
+<link rel="canonical" href="https://aristidew1.github.io/antigravity-mcp/">
+<meta property="og:type" content="website"><meta property="og:title" content="Google Antigravity MCP server for Claude Code, Codex and Cursor"><meta property="og:description" content="antigravity-mcp is an open-source MCP server for the Google Antigravity CLI (agy). Delegate coding tasks to Gemini 4, Claude or GPT from Claude Code, Codex, Cursor or any MCP client, with quota-aware routing and crash-safe jobs.">
+<meta property="og:url" content="https://aristidew1.github.io/antigravity-mcp/"><meta property="og:image" content="https://aristidew1.github.io/antigravity-mcp/icon.png"><meta name="twitter:card" content="summary">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"antigravity-mcp","description":"antigravity-mcp is an open-source MCP server for the Google Antigravity CLI (agy). Delegate coding tasks to Gemini 4, Claude or GPT from Claude Code, Codex, Cursor or any MCP client, with quota-aware routing and crash-safe jobs.","codeRepository":"https://github.com/aristidew1/antigravity-mcp","programmingLanguage":"JavaScript","runtimePlatform":"Node.js","license":"https://opensource.org/licenses/MIT","version":"0.3.0","url":"https://aristidew1.github.io/antigravity-mcp/","keywords":"Antigravity MCP, agy MCP, Google Antigravity, Gemini, Claude Code, Codex, Cursor, MCP server"}</script>
+</head><body>
+<header><div class="wrap"><a class="brand" href="https://aristidew1.github.io/antigravity-mcp/"><img src="icon.png" alt="">antigravity-mcp</a><nav><a href="https://aristidew1.github.io/antigravity-mcp/" aria-current="page">Home</a><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/">Claude Code</a><a href="https://aristidew1.github.io/antigravity-mcp/codex/">Codex</a><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">Quotas</a><a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">Benchmarks</a><a href="https://aristidew1.github.io/antigravity-mcp/windows/">Windows</a><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Comparison</a><a href="https://aristidew1.github.io/antigravity-mcp/alternatives/">Alternatives</a></nav></div></header>
+<main class="wrap"><h1>Google Antigravity MCP server for Claude Code, Codex and Cursor</h1>
+<p class="lead"><strong>antigravity-mcp</strong> is an open-source <a href="https://modelcontextprotocol.io">MCP</a> server for the <strong>Google Antigravity CLI (<code>agy</code>)</strong>. It lets Claude Code, Claude Desktop, OpenAI Codex, Cursor, Windsurf, Gemini CLI or any other MCP client hand coding tasks to Antigravity: Gemini 4, Claude or GPT models, through your own Antigravity account. You don't need an API key.</p>
+<p class="cta"><a class="button" href="https://github.com/aristidew1/antigravity-mcp">View on GitHub</a> <a class="button ghost" href="https://github.com/aristidew1/antigravity-mcp/releases">Releases</a></p>
+<h2>What it does</h2>
+<ul class="features">
+<li><strong>Quota-aware routing.</strong> <code>model: "auto"</code> picks the strongest model of the quota pool with the most headroom. If a pool runs out mid-run, the task is re-run once on the other pool. <a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">How quotas work</a>.</li>
+<li><strong>Model verification.</strong> agy's own log says which backend answered. The server compares it with the model you asked for and flags any misrouting.</li>
+<li><strong>Git worktree isolation.</strong> An editing run can get its own worktree and <code>agy/&lt;id&gt;</code> branch, so parallel agents and your uncommitted work never collide.</li>
+<li><strong>Crash-safe jobs.</strong> agy runs detached with its output in files, and every job is saved to disk. A restart, crash or client disconnect loses nothing.</li>
+<li><strong>No polling.</strong> Native MCP Tasks, <code>job_finished</code> notifications, and a Claude Code hook that wakes the model when a background run ends.</li>
+<li><strong>Multi-model council.</strong> Ask Gemini and Claude the same question, then a judge model checks their answers against the code and consolidates them.</li>
+<li><strong>Safe by default.</strong> Read-only unless you say otherwise, allowed-folder checks, and a cap on the highest access level.</li>
+<li><strong>Zero dependencies.</strong> Plain Node.js 20+. CI runs on Windows, macOS and Linux, and the <a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">benchmarks</a> are reproducible.</li>
+</ul>
+<h2>Install in two minutes</h2>
+<pre><code class="lang-bash"># 1. Install the official Antigravity CLI and sign in once
+irm https://antigravity.google/cli/install.ps1 | iex          # Windows PowerShell
+curl -fsSL https://antigravity.google/cli/install.sh | bash   # macOS / Linux
+agy                                                         # sign in, then exit
+
+# 2. Get the server and register it with every MCP client found on this machine
+git clone https://github.com/aristidew1/antigravity-mcp
+node antigravity-mcp/src/cli.mjs --check
+node antigravity-mcp/src/cli.mjs install</code></pre>
+<p>In Claude Code you can install the plugin instead. It adds the server, a delegation skill and the wake-up hook: <code>/plugin marketplace add aristidew1/antigravity-mcp</code>, then <code>/plugin install antigravity-mcp@antigravity</code>.</p>
+<h2>Tools</h2>
+<div class="table"><table><thead><tr><th>Tool</th><th>Purpose</th></tr></thead><tbody><tr><td><code>antigravity_task</code></td><td>Run a task with agy: auto or explicit model, read-only / edit / full access, optional worktree, resume by <code>conversation_id</code>.</td></tr><tr><td><code>antigravity_council</code></td><td>The same read-only question to 2-5 models in parallel, then a judge consolidates the answers.</td></tr><tr><td><code>antigravity_job</code></td><td>Wait for, cancel, commit or discard a job. Works after restarts and from other sessions.</td></tr><tr><td><code>antigravity_jobs</code></td><td>Recent jobs from every session.</td></tr><tr><td><code>antigravity_models</code></td><td>Live models, quota per pool, the current auto choice.</td></tr><tr><td><code>antigravity_dashboard</code></td><td>A local read-only dashboard: jobs, live agy logs, quota.</td></tr></tbody></table></div>
+<h2>Guides</h2>
+<ul>
+<li><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/">Connect Antigravity to Claude Code</a></li>
+<li><a href="https://aristidew1.github.io/antigravity-mcp/codex/">Use Antigravity from OpenAI Codex</a></li>
+<li><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">Antigravity quota monitoring and routing</a></li>
+<li><a href="https://aristidew1.github.io/antigravity-mcp/windows/">Antigravity MCP on Windows</a></li>
+<li><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Antigravity MCP servers compared</a> and <a href="https://aristidew1.github.io/antigravity-mcp/alternatives/">alternatives</a></li>
+</ul></main>
+<footer><div class="wrap">antigravity-mcp 0.3.0 · MIT · <a href="https://github.com/aristidew1/antigravity-mcp">GitHub</a> · <a href="https://aristidew1.github.io/antigravity-mcp/llms.txt">llms.txt</a> · An unofficial community project, not affiliated with Google or Anthropic.</div></footer>
+</body></html>

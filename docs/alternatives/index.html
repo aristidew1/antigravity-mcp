@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Antigravity MCP alternatives: other ways to use agy from your agent</title>
+<meta name="description" content="Alternatives for driving Google Antigravity from Claude Code, Codex or Cursor: MCP servers, calling the agy CLI directly, multi-agent boards, and when antigravity-mcp is the right choice.">
+<link rel="canonical" href="https://aristidew1.github.io/antigravity-mcp/alternatives/">
+<meta property="og:type" content="website"><meta property="og:title" content="Antigravity MCP alternatives: other ways to use agy from your agent"><meta property="og:description" content="Alternatives for driving Google Antigravity from Claude Code, Codex or Cursor: MCP servers, calling the agy CLI directly, multi-agent boards, and when antigravity-mcp is the right choice.">
+<meta property="og:url" content="https://aristidew1.github.io/antigravity-mcp/alternatives/"><meta property="og:image" content="https://aristidew1.github.io/antigravity-mcp/icon.png"><meta name="twitter:card" content="summary">
+<link rel="icon" href="../icon.png"><link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"antigravity-mcp","description":"Alternatives for driving Google Antigravity from Claude Code, Codex or Cursor: MCP servers, calling the agy CLI directly, multi-agent boards, and when antigravity-mcp is the right choice.","codeRepository":"https://github.com/aristidew1/antigravity-mcp","programmingLanguage":"JavaScript","runtimePlatform":"Node.js","license":"https://opensource.org/licenses/MIT","version":"0.3.0","url":"https://aristidew1.github.io/antigravity-mcp/alternatives/","keywords":"Antigravity MCP, agy MCP, Google Antigravity, Gemini, Claude Code, Codex, Cursor, MCP server"}</script>
+</head><body>
+<header><div class="wrap"><a class="brand" href="https://aristidew1.github.io/antigravity-mcp/"><img src="../icon.png" alt="">antigravity-mcp</a><nav><a href="https://aristidew1.github.io/antigravity-mcp/">Home</a><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/">Claude Code</a><a href="https://aristidew1.github.io/antigravity-mcp/codex/">Codex</a><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">Quotas</a><a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">Benchmarks</a><a href="https://aristidew1.github.io/antigravity-mcp/windows/">Windows</a><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Comparison</a><a href="https://aristidew1.github.io/antigravity-mcp/alternatives/" aria-current="page">Alternatives</a></nav></div></header>
+<main class="wrap"><h1>Antigravity MCP alternatives: other ways to use agy from your agent</h1>
+<p class="lead">There are several ways to put Google Antigravity to work from another agent. Here is when each makes sense.</p>
+<h2>Call the agy CLI directly</h2>
+<p>Any agent with a shell can run <code>agy --print "…" --output-format json</code>. It's simple, but your agent has to handle stdin quirks, timeouts, quota errors and resume by itself. agy also forgets the model when you resume a conversation unless you pass <code>--model</code> again. Long runs block the agent's turn.</p>
+<h2>A dedicated MCP server</h2>
+<p>An MCP server turns agy into typed tools with background jobs. antigravity-mcp adds quota routing, worktree isolation, crash-safe jobs and backend verification, with zero dependencies. Other servers focus elsewhere: durable workers, HTTP transport, Python packaging. See the <a href="https://aristidew1.github.io/antigravity-mcp/comparison/">comparison</a>.</p>
+<h2>Multi-agent boards</h2>
+<p>If you coordinate many different CLIs (Copilot, Codex, Claude, agy) on one project, a shared task board with file locks may fit better. antigravity-mcp handles concurrency with git worktrees instead.</p>
+<h2>When antigravity-mcp is the right choice</h2>
+<ul>
+<li>You want Claude Code or Codex to delegate to Antigravity safely, read-only by default.</li>
+<li>You hit quota limits and want runs to move to the pool that has quota left.</li>
+<li>You run agents in parallel on one repo and need isolation.</li>
+<li>You are on Windows, or need it to work the same on all three OSes.</li>
+</ul>
+<pre><code class="lang-bash"># 1. Install the official Antigravity CLI and sign in once
+irm https://antigravity.google/cli/install.ps1 | iex          # Windows PowerShell
+curl -fsSL https://antigravity.google/cli/install.sh | bash   # macOS / Linux
+agy                                                         # sign in, then exit
+
+# 2. Get the server and register it with every MCP client found on this machine
+git clone https://github.com/aristidew1/antigravity-mcp
+node antigravity-mcp/src/cli.mjs --check
+node antigravity-mcp/src/cli.mjs install</code></pre></main>
+<footer><div class="wrap">antigravity-mcp 0.3.0 · MIT · <a href="https://github.com/aristidew1/antigravity-mcp">GitHub</a> · <a href="https://aristidew1.github.io/antigravity-mcp/llms.txt">llms.txt</a> · An unofficial community project, not affiliated with Google or Anthropic.</div></footer>
+</body></html>

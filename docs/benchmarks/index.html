@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Antigravity MCP benchmark: reproducible performance and reliability</title>
+<meta name="description" content="Reproducible benchmarks of antigravity-mcp: cold start, memory, tool-surface size, per-call overhead, parallel reliability, misroute detection, quota fallback and crash recovery, run in CI on Windows, macOS and Linux.">
+<link rel="canonical" href="https://aristidew1.github.io/antigravity-mcp/benchmarks/">
+<meta property="og:type" content="website"><meta property="og:title" content="Antigravity MCP benchmark: reproducible performance and reliability"><meta property="og:description" content="Reproducible benchmarks of antigravity-mcp: cold start, memory, tool-surface size, per-call overhead, parallel reliability, misroute detection, quota fallback and crash recovery, run in CI on Windows, macOS and Linux.">
+<meta property="og:url" content="https://aristidew1.github.io/antigravity-mcp/benchmarks/"><meta property="og:image" content="https://aristidew1.github.io/antigravity-mcp/icon.png"><meta name="twitter:card" content="summary">
+<link rel="icon" href="../icon.png"><link rel="stylesheet" href="../style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"antigravity-mcp","description":"Reproducible benchmarks of antigravity-mcp: cold start, memory, tool-surface size, per-call overhead, parallel reliability, misroute detection, quota fallback and crash recovery, run in CI on Windows, macOS and Linux.","codeRepository":"https://github.com/aristidew1/antigravity-mcp","programmingLanguage":"JavaScript","runtimePlatform":"Node.js","license":"https://opensource.org/licenses/MIT","version":"0.3.0","url":"https://aristidew1.github.io/antigravity-mcp/benchmarks/","keywords":"Antigravity MCP, agy MCP, Google Antigravity, Gemini, Claude Code, Codex, Cursor, MCP server"}</script>
+</head><body>
+<header><div class="wrap"><a class="brand" href="https://aristidew1.github.io/antigravity-mcp/"><img src="../icon.png" alt="">antigravity-mcp</a><nav><a href="https://aristidew1.github.io/antigravity-mcp/">Home</a><a href="https://aristidew1.github.io/antigravity-mcp/claude-code/">Claude Code</a><a href="https://aristidew1.github.io/antigravity-mcp/codex/">Codex</a><a href="https://aristidew1.github.io/antigravity-mcp/quota-management/">Quotas</a><a href="https://aristidew1.github.io/antigravity-mcp/benchmarks/" aria-current="page">Benchmarks</a><a href="https://aristidew1.github.io/antigravity-mcp/windows/">Windows</a><a href="https://aristidew1.github.io/antigravity-mcp/comparison/">Comparison</a><a href="https://aristidew1.github.io/antigravity-mcp/alternatives/">Alternatives</a></nav></div></header>
+<main class="wrap"><h1>Antigravity MCP benchmark: reproducible performance and reliability</h1>
+<p class="lead">The benchmark measures what the MCP server itself adds. It runs against an instant fake agy, so the numbers are reproducible and spend no quota. CI runs it on every push for Windows, macOS and Linux with Node 20, 22 and 24, writes the table to the job summary and uploads the raw JSON.</p>
+<h2>Results</h2>
+<p>Windows 11 laptop, Node 26, 20 CPUs, version 0.3.0:</p>
+<div class="table"><table><thead><tr><th>Measure</th><th>Result</th></tr></thead><tbody><tr><td>Cold start (spawn → initialize)</td><td>44 ms median, 61 ms p95</td></tr><tr><td>Idle memory (RSS)</td><td>51 MB</td></tr><tr><td>Tool surface sent to the model</td><td>6 tools, about 1,500 tokens</td></tr><tr><td>Server overhead per call</td><td>64 ms median, on top of agy's own runtime</td></tr><tr><td>Parallel reliability</td><td>40/40 runs completed, 8 at once</td></tr><tr><td>Misroutes flagged</td><td>10/10, with 0/10 false alarms</td></tr><tr><td>Quota exhaustion</td><td>5/5 tasks completed on the other pool</td></tr><tr><td>Crash recovery</td><td>result recovered by the next server, about 0.6 s after the run ended</td></tr></tbody></table></div>
+<p>The latest per-OS numbers are in the summary of each <a href="https://github.com/aristidew1/antigravity-mcp/actions/workflows/ci.yml">CI run</a>.</p>
+<h2>Run it yourself</h2>
+<pre><code class="lang-bash">node bench/bench.mjs                      # full suite, fake agy, no quota
+node bench/bench.mjs --real claude-sonnet-5-5-low   # adds real agy runs: direct vs through the server</code></pre>
+<h2>Compare another MCP server</h2>
+<p><code>--server</code> probes any stdio MCP server the same way: cold start, idle memory, number of tools, tool-surface size in tokens (what every request costs the model), and declared capabilities such as MCP Tasks.</p>
+<pre><code class="lang-bash">node bench/bench.mjs --server &quot;node /path/to/other-server/index.js&quot; --json other.json</code></pre>
+<p>We don't publish numbers for other projects that we have not run under the same conditions. Use the probe to compare them on your own machine.</p>
+<h2>What each line means</h2>
+<ul>
+<li><strong>Tool surface</strong>: the JSON of the tool definitions. Clients send it with every model request, so smaller is cheaper.</li>
+<li><strong>Parallel reliability</strong>: 40 runs submitted at once, collected with <code>antigravity_job</code>. All must complete.</li>
+<li><strong>Misroutes flagged</strong>: the fake agy logs a different backend than requested. Every one must be caught, with no false alarms.</li>
+<li><strong>Crash recovery</strong>: the server is killed mid-run, and a new server must return the result.</li>
+</ul></main>
+<footer><div class="wrap">antigravity-mcp 0.3.0 · MIT · <a href="https://github.com/aristidew1/antigravity-mcp">GitHub</a> · <a href="https://aristidew1.github.io/antigravity-mcp/llms.txt">llms.txt</a> · An unofficial community project, not affiliated with Google or Anthropic.</div></footer>
+</body></html>

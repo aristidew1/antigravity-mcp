@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://aristidew1.github.io/antigravity-mcp/sitemap.xml
