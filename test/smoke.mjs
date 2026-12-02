@@ -217,6 +217,53 @@ if (!REAL) {
   const crash = await s.call("antigravity_task", { prompt: "CRASH", cwd: dir, wait_seconds: 30 });
   assert(crash.isError && crash.data.status === "failed" && /crashed/.test(crash.data.stderr_tail || ""), "a crash reports stderr", crash.data);
 
+  section("quota routing");
+  const auto = await s.call("antigravity_task", { prompt: "auto routed", cwd: dir, wait_seconds: 30 });
+  assert(/model=claude-opus-5-5-high/.test(auto.data.response) && /auto:/.test(auto.data.routing || ""), "model auto picks the strongest model of the pool with most quota", auto.data);
+  const fast = await s.call("antigravity_task", { prompt: "fast routed", cwd: dir, model: "auto", prefer: "fast", wait_seconds: 30 });
+  assert(/model=claude-sonnet-5-5-medium/.test(fast.data.response), "prefer fast picks a lighter model", fast.data);
+  const fb = await s.call("antigravity_task", { prompt: "QUOTA_GEMINI then answer", cwd: dir, model: "gemini-4-neon-high", fallback: true, wait_seconds: 30 });
+  assert(
+    fb.data.status === "completed" && fb.data.fallback_from?.model === "gemini-4-neon-high" && /model=claude-opus-5-5-high/.test(fb.data.response),
+    "an exhausted pool falls back to the other pool automatically",
+    fb.data,
+  );
+  const first = await s.call("antigravity_job", { job_id: fb.data.fallback_from.job_id });
+  assert(first.data.job_id === fb.data.job_id, "antigravity_job on the exhausted run follows it to the fallback run", first.data);
+  const models2 = await s.call("antigravity_models", {});
+  assert(models2.data.auto?.strong === "claude-opus-5-5-high" && models2.data.pool_headroom?.["Gemini Models"] === 40, "antigravity_models shows headroom and the auto choice", models2.data);
+
+  section("worktree isolation");
+  const repo = newDir("wtrepo");
+  fs.writeFileSync(path.join(repo, "base.txt"), "base\n");
+  spawnSync("git", ["add", "."], { cwd: repo });
+  spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"], { cwd: repo });
+  const wt = await s.call("antigravity_task", { prompt: "CREATE wt.txt", cwd: repo, access: "edit", isolation: "worktree", wait_seconds: 30 });
+  const wtPath = wt.data.worktree?.path;
+  assert(wt.data.status === "completed" && wtPath && fs.existsSync(path.join(wtPath, "wt.txt")), "the run edits a separate worktree", wt.data);
+  assert(!fs.existsSync(path.join(repo, "wt.txt")), "the user's checkout is untouched");
+  assert(/^agy\//.test(wt.data.worktree.branch) && wt.data.worktree.uncommitted_files === 1 && wt.data.changed_files.includes("wt.txt"), "the worktree report lists the branch and changes", wt.data.worktree);
+  const wtResume = await s.call("antigravity_task", { prompt: "where am I", conversation_id: wt.data.conversation_id, wait_seconds: 30 });
+  assert(wtResume.data.response?.includes(`cwd=${wtPath}`), "resuming continues in the same worktree", wtResume.data);
+  const committed = await s.call("antigravity_job", { job_id: wt.data.job_id, worktree: "commit" });
+  const onBranch = spawnSync("git", ["rev-list", "--count", wt.data.worktree.branch], { cwd: repo, encoding: "utf8" }).stdout.trim();
+  assert(committed.data.commit && onBranch === "2", "worktree commit puts the changes on the agy branch", committed.data);
+  const discarded = await s.call("antigravity_job", { job_id: wt.data.job_id, worktree: "discard" });
+  const branches = spawnSync("git", ["branch", "--list", wt.data.worktree.branch], { cwd: repo, encoding: "utf8" }).stdout.trim();
+  assert(discarded.data.discarded && !fs.existsSync(wtPath) && !branches, "worktree discard removes the folder and the branch", discarded.data);
+  const noRepo = await s.call("antigravity_task", { prompt: "x", cwd: newDir("plain", false), isolation: "worktree" });
+  assert(noRepo.isError && /needs a git repository/.test(noRepo.data), "worktree isolation outside a git repo is refused");
+
+  section("completion notifications");
+  const bg = await s.call("antigravity_task", { prompt: "SLEEP 2 notify me", cwd: dir, wait_seconds: 0 });
+  const hookPayload = JSON.stringify({ tool_name: "mcp__antigravity__antigravity_task", tool_response: [{ type: "text", text: JSON.stringify(bg.data, null, 2) }] });
+  const hook = spawnSync(process.execPath, [CLI, "await-job"], { input: hookPayload, env: baseEnv, encoding: "utf8", timeout: 60_000 });
+  assert(hook.status === 2 && /finished: completed/.test(hook.stderr), "await-job hook waits and wakes Claude (exit 2)", { status: hook.status, stderr: hook.stderr });
+  const doneHook = spawnSync(process.execPath, [CLI, "await-job"], { input: JSON.stringify({ tool_response: [{ type: "text", text: JSON.stringify(auto.data) }] }), env: baseEnv, encoding: "utf8" });
+  assert(doneHook.status === 0, "await-job stays quiet when the call already had the result");
+  await sleep(300);
+  assert(s.notes.some((n) => n.method === "notifications/message" && n.params.data?.event === "job_finished" && n.params.data.job_id === bg.data.job_id), "the server pushes a job_finished notification");
+
   section("background jobs");
   const t4 = await s.call("antigravity_task", { prompt: "SLEEP 1 hi", cwd: dir, wait_seconds: 0 });
   assert(t4.data.status === "running" && t4.data.job_id, "wait_seconds 0 returns a job_id");

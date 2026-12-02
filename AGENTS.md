@@ -16,7 +16,8 @@ An MCP server over stdio that wraps the Google Antigravity CLI (`agy` 1.5.x). It
 
 ## Using it well
 
-- Pass `model` explicitly. Call `antigravity_models` for the live list and quota.
+- `model: "auto"` (the default) routes to the pool with the most quota left; pass a slug to choose. `antigravity_models` shows the list, the quota and the auto choices.
+- Use `isolation: "worktree"` for edits that run in parallel or while the user works in the same repo, then commit or discard with `antigravity_job`.
 - Start with `access: "read-only"`. Use `edit` for changes, and `full` only when shell commands are needed and the user agreed.
 - For long tasks, pass `wait_seconds: 0` and collect the result with one `antigravity_job` call (not a polling loop). Jobs survive server restarts.
 - Use `antigravity_council` for important reviews or decisions only: it costs one run per model plus the judge.
@@ -34,9 +35,14 @@ An MCP server over stdio that wraps the Google Antigravity CLI (`agy` 1.5.x). It
 | `src/config.mjs` | Settings (env, then `config.json`), allowed folders, access cap |
 | `src/dashboard.mjs` | Local read-only dashboard (loopback, token, Host check, strict CSP) |
 | `src/install.mjs` | Registers the server with Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, Codex |
+| `src/routing.mjs` | Quota-aware model routing and the pool fallback choice |
+| `src/worktree.mjs` | Git worktree creation, report, commit and discard |
+| `src/await.mjs` | `await-job`: waits for a run and wakes Claude (plugin hook) |
 | `src/agy.mjs` | Finding the agy binary, parsing `agy models`, `agy usage`, JSON output and logs |
 | `test/smoke.mjs` | End-to-end tests |
 | `test/fake-agy.mjs` | Fake agy used by the offline tests and CI |
+| `bench/bench.mjs` | Reproducible benchmarks, and a probe for other MCP servers |
+| `hooks/hooks.json` | Plugin hook that wakes Claude when a background run ends |
 | `.claude-plugin/`, `skills/` | Claude Code plugin marketplace, manifest and delegation skill |
 
 ## Rules for changes

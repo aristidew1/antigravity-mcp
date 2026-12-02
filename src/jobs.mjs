@@ -52,7 +52,7 @@ const inRunDir = (file, runDir) => isRunDir(runDir) && typeof file === "string" 
 
 let gitBin;
 /** git from PATH, never from the workspace (Windows looks in the current folder first). */
-function findGit() {
+export function findGit() {
   if (gitBin !== undefined) return gitBin;
   gitBin = null;
   for (const dir of (process.env.PATH || "").split(path.delimiter)) {
@@ -173,6 +173,7 @@ export class JobManager {
     this.jobs = new Map();
     this.queue = [];
     this.closing = false;
+    this.listeners = []; // called after a job finishes (MCP completion notifications)
     this.onFinish = null; // set by the tool layer: remembers conversations, attaches quota
     this.beforeStart = null; // set by the tool layer: re-checks folders when a queued job starts
     // Cancellation requests from other sessions (<id>.cancel) for the jobs this server owns.
@@ -461,6 +462,13 @@ export class JobManager {
     this.save(job); // commit the result before the run folder goes away
     if (isRunDir(job.runDir)) fs.rm(job.runDir, { recursive: true, force: true }, () => {});
     this.release(job.id);
+    for (const f of this.listeners) {
+      try {
+        f(job);
+      } catch {
+        /* a listener never breaks a job */
+      }
+    }
     job.resolveDone?.(job);
     this.pump();
   }

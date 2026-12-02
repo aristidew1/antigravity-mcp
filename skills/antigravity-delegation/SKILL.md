@@ -19,9 +19,11 @@ The `antigravity` MCP server runs the official Antigravity CLI (`agy`) with the 
 
 ## Before the first call
 
-1. Call `antigravity_models`. Pass `model` explicitly, from a pool that still has quota.
+1. Leave `model` on `"auto"` (the default): it picks the pool with the most quota left and falls back to the other pool if it runs out. Pass a slug from `antigravity_models` only when the user wants a specific model.
 2. Choose `access`: `read-only` for reviews (default), `edit` to change files (shell commands are denied), `full` only if the user agreed.
 3. `cwd` must be an absolute path inside the folders the user allowed.
+4. For edits that may overlap other work, pass `isolation: "worktree"`, then review and call `antigravity_job` with `worktree: "commit"` or `"discard"`.
+5. For long runs pass `wait_seconds: 0` and keep working: the plugin's hook wakes you when the run ends. Do not poll.
 
 ## Writing the prompt
 

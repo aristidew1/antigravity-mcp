@@ -115,6 +115,7 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
           protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
           capabilities: {
             tools: { listChanged: false },
+            logging: {},
             tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
           },
           serverInfo: { name, version },
@@ -122,6 +123,7 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
         };
       }
       case "ping":
+      case "logging/setLevel":
         return {};
       case "tools/list":
         return { tools };
@@ -232,4 +234,9 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
     handle(msg);
   });
   rl.on("close", () => onClose?.());
+
+  return {
+    /** A log notification (notifications/message) the client can surface, e.g. "job finished". */
+    notify: (data, level = "info") => send({ jsonrpc: "2.0", method: "notifications/message", params: { level, logger: "antigravity", data } }),
+  };
 }

@@ -30,3 +30,9 @@ jobs:
         run: node test/smoke.mjs
       - name: Installer dry run
         run: node src/cli.mjs install --dry-run
+      - name: Benchmarks (fake agy, written to the job summary)
+        run: node bench/bench.mjs --json bench-${{ matrix.os }}-node${{ matrix.node }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.os }}-node${{ matrix.node }}
+          path: bench-${{ matrix.os }}-node${{ matrix.node }}.json

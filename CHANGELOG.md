@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-02)
+
+- **Quota-aware routing**: `model: "auto"` (now the default for new conversations) picks the strongest or fastest (`prefer`) model from the pool with the most quota left; `fallback` re-runs a task once on the other pool when its pool runs out. `antigravity_models` shows pool headroom and the current auto choices.
+- **Git worktree isolation**: `isolation: "worktree"` runs agy in its own worktree on an `agy/<id>` branch; `antigravity_job` with `worktree: "commit"` or `"discard"` finishes it. The repo's hooks never run on our behalf.
+- **No polling**: `await-job` command and a plugin `asyncRewake` hook that wakes Claude when a background run ends; `job_finished` log notifications from the server.
+- **Benchmarks**: `bench/bench.mjs` measures cold start, memory, tool surface, per-call overhead, parallel reliability, misroute detection, quota fallback and crash recovery, and probes any other MCP server the same way. CI runs it on every OS.
+- Plugin icon.
 
 - Renamed from claude-antigravity-mcp to antigravity-mcp: it works with any MCP client, not only Claude. Old GitHub links redirect, and an existing claude-antigravity-mcp state folder keeps being used.
 

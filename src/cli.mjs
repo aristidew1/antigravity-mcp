@@ -65,8 +65,11 @@ const INSTRUCTIONS = [
   "This server runs Google Antigravity (the official agy CLI) on the user's computer with their own Antigravity " +
     "account. Every call spends their Antigravity quota (separate pools for Gemini models and for Claude/GPT " +
     "models, each with a 5-hour and a weekly limit), so delegate a few substantial, well-scoped tasks.",
-  "antigravity_models lists the models and the remaining quota per pool: check it before choosing a model, and " +
-    "pass model explicitly. On a quota error (quota_exhausted), tell the user and suggest the other pool.",
+  'model "auto" (the default for a new conversation) picks the strongest model of the pool with the most quota left ' +
+    '(prefer "fast" for a lighter one) and re-runs once on the other pool if that pool runs out. Pass a slug from ' +
+    "antigravity_models only when the user wants a specific model. Tell the user when fallback_from or quota_exhausted is set.",
+  'For edits that may overlap other work, use isolation "worktree", then review the diff and call antigravity_job with ' +
+    'worktree "commit" or "discard".',
   "access: read-only (default) for reviews and second opinions; edit to let it change files (shell commands are " +
     "auto-denied in headless mode and reported in denied_actions); full auto-approves everything, including shell " +
     "commands: use it only when the user agreed. cwd must be inside the folders the user allowed.",
@@ -90,13 +93,16 @@ if (argv.includes("--version")) {
 } else if (command === "install" || command === "uninstall") {
   const { runInstaller } = await import("./install.mjs");
   process.exitCode = runInstaller(argv.slice(1), { uninstall: command === "uninstall" });
+} else if (command === "await-job") {
+  const { awaitJob } = await import("./await.mjs");
+  process.exitCode = await awaitJob(argv.slice(1));
 } else if (command === "dashboard") {
   const { startDashboard } = await import("./dashboard.mjs");
   const i = argv.indexOf("--port");
   const d = await startDashboard({ stateDir: defaultStateDir(), getBin, port: i > 0 ? Number(argv[i + 1]) : 0, keepAlive: true });
   process.stdout.write(`Antigravity MCP dashboard: ${d.url}\n(Ctrl+C to stop)\n`);
 } else if (command && !command.startsWith("-")) {
-  process.stderr.write(`Unknown command "${command}". Commands: install, uninstall, dashboard, --check, --version.\n`);
+  process.stderr.write(`Unknown command "${command}". Commands: install, uninstall, dashboard, await-job, --check, --version.\n`);
   process.exitCode = 2;
 } else {
   let config;
@@ -110,7 +116,7 @@ if (argv.includes("--version")) {
   const sessions = new SessionStore(path.join(config.stateDir, "conversations.json"));
   const callTool = createToolHandler({ jobs, sessions, getBin, config });
   jobs.load(); // adopt jobs left running by a server that stopped
-  startMcpServer({
+  const server = startMcpServer({
     name: "antigravity",
     version: pkg.version,
     instructions: INSTRUCTIONS,
@@ -122,4 +128,15 @@ if (argv.includes("--version")) {
       setTimeout(() => process.exit(0), 200);
     },
   });
+  // Push a notification when a run ends, so clients that show them need no polling.
+  jobs.listeners.push((job) =>
+    server.notify({
+      event: "job_finished",
+      job_id: job.id,
+      status: job.status,
+      model: job.meta?.model || null,
+      served_by: job.backendLabel || null,
+      next: `Call antigravity_job with job_id "${job.id}" for the result.`,
+    }),
+  );
 }

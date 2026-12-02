@@ -8,6 +8,7 @@
 //   CREATE <file>    write <file> in cwd (denied in plan mode)
 //   RUN              try a shell command (denied unless --dangerously-skip-permissions)
 //   QUOTA            fail like an exhausted quota pool (exit 3)
+//   QUOTA_GEMINI     the same, but only for Gemini models (to test the quota fallback)
 //   MISROUTE         log a different backend than the requested model
 //   CRASH            exit 1 without a JSON result
 
@@ -72,7 +73,7 @@ if (/CRASH/.test(prompt)) {
   process.stderr.write("fake agy crashed\n");
   process.exit(1);
 }
-if (/QUOTA/.test(prompt)) {
+if (/QUOTA_GEMINI/.test(prompt) ? model.startsWith("gemini") : /QUOTA/.test(prompt)) {
   out(JSON.stringify({ conversation_id: conversationId, status: "ERROR", response: "", error: "quota exhausted" }));
   process.stderr.write("error: quota exhausted\n");
   process.stderr.write(`AGY_ERROR: ${JSON.stringify({ status: "RESOURCE_EXHAUSTED", short_error: "429 quota" })}\n`);

@@ -25,10 +25,12 @@
 - **Multi-model council**: `antigravity_council` asks 2 to 5 models the same question in parallel, for example Gemini 4 and Claude, which come from different providers and quota pools. A judge model then checks their answers against the files and writes one consolidated answer.
 - **Reliable resume**: each `conversation_id` keeps its model, effort and folders, because agy forgets the model when you resume.
 - **Results you can check**: `changed_files`, `denied_actions`, token `usage`, and `served_by`, the backend model agy's own log says answered. Misrouting is flagged.
-- **Quota-aware**: shows the remaining quota per pool. A quota error suggests the other pool, and the council skips pools that have no quota left.
+- **Quota-aware routing**: `model: "auto"` (the default) picks the strongest model, or the fastest with `prefer: "fast"`, from the pool with the most quota left. If that pool runs out mid-run, the task is re-run once on the other pool automatically (`fallback`). The council skips pools with no quota left.
+- **Git worktree isolation**: `isolation: "worktree"` runs agy in its own worktree on a new `agy/<id>` branch, so parallel runs and your uncommitted work never collide. Review the result, then commit it on the branch or discard it with one call.
+- **No polling**: the Claude Code plugin ships an `asyncRewake` hook that wakes Claude when a background run finishes. The server also pushes a `job_finished` notification, and MCP Tasks clients get status notifications.
 - **Local dashboard**: a page that shows jobs from every session, live agy logs and the quota. It is read-only, local only, protected by a token, and served with a strict CSP.
 - **One-command install**: a Claude Code plugin marketplace, plus `install`, which registers the server with every MCP client it finds on the machine.
-- **Zero dependencies**: plain Node.js 20+, no SDK, no build step. CI runs the tests on Windows, macOS and Linux with Node 20, 22 and 24. The 79 tests run offline against a fake agy.
+- **Zero dependencies**: plain Node.js 20+, no SDK, no build step. CI runs the tests and the [benchmarks](#benchmarks) on Windows, macOS and Linux with Node 20, 22 and 24. The 94 tests run offline against a fake agy.
 
 ## Quick start
 
@@ -105,9 +107,9 @@ Claude Code: `claude mcp add -s user antigravity -- node /absolute/path/to/antig
 
 | Tool | What it does |
 |---|---|
-| `antigravity_task` | Runs `agy --print` in `cwd`. Arguments: `prompt`, `cwd`, `model`, `effort` (low…max), `access`, `sandbox`, `conversation_id`, `add_dirs`, `timeout_seconds`, `wait_seconds`. It returns `response`, `conversation_id`, `served_by`, `changed_files` (git repos only), `denied_actions` and `usage`, or a `job_id` while the run continues. Supports MCP Tasks. |
+| `antigravity_task` | Runs `agy --print` in `cwd`. Arguments: `prompt`, `cwd`, `model` (a slug or `"auto"`), `prefer` (`strong`/`fast`), `fallback`, `isolation` (`none`/`worktree`), `effort` (low…max), `access`, `sandbox`, `conversation_id`, `add_dirs`, `timeout_seconds`, `wait_seconds`. It returns `response`, `conversation_id`, `routing`, `served_by`, `changed_files` (git repos only), `denied_actions`, `usage`, `worktree` and `fallback_from`, or a `job_id` while the run continues. Supports MCP Tasks. |
 | `antigravity_council` | The same read-only question to 2-5 `models` in parallel, then a `judge_model` consolidates the answers (`"none"` skips it). Without `models`, it picks the strongest available model from each quota pool. Supports MCP Tasks. |
-| `antigravity_job` | Waits for a job or a council, or cancels it with `cancel: true`. Cancelling kills the whole agy process tree. Works across restarts and sessions. |
+| `antigravity_job` | Waits for a job or a council, or cancels it with `cancel: true`. Cancelling kills the whole agy process tree. `worktree: "commit"` commits a worktree run on its branch, and `"discard"` removes it. Works across restarts and sessions, and follows a quota fallback to the run that replaced it. |
 | `antigravity_jobs` | Lists recent jobs from every session. |
 | `antigravity_models` | Lists the live models (`agy models`), the remaining quota per pool (Gemini vs Claude/GPT, 5-hour and weekly limits) and the default council. |
 | `antigravity_dashboard` | Starts the local dashboard and returns its URL. You can also run it standalone with `node src/cli.mjs dashboard`. |
@@ -168,6 +170,12 @@ Yes. Pass any model that `agy models` lists, for example `gemini-4-neon-high`, a
 **Can I get several models to answer and compare them?**
 Yes. `antigravity_council` runs Gemini and Claude (or any 2-5 models) on the same question, then a judge model reconciles their answers against the code.
 
+**What happens when my Gemini (or Claude) quota runs out?**
+With `model: "auto"`, new runs go to the pool with the most quota left. If a pool runs out mid-run, the task is re-run once on the other pool, and the result says so in `fallback_from`. With an explicit model, pass `fallback: true` for the same behaviour.
+
+**Can several agents edit the same repo at once?**
+Yes, with `isolation: "worktree"`: each run gets its own git worktree and `agy/<id>` branch. Commit or discard each one when you have reviewed it.
+
 **Does it need an API key? What does it cost?**
 No API key. It uses the account you signed in to with `agy`, and each run counts against that account's Antigravity quota. Gemini models and Claude/GPT models draw on separate pools.
 
@@ -186,9 +194,56 @@ No. This wraps the Antigravity CLI (`agy`), not `gemini`. It can still register 
 ## Test
 
 ```bash
-node test/smoke.mjs                                # 79 offline end-to-end tests against test/fake-agy.mjs (what CI runs)
+node test/smoke.mjs                                # 94 offline end-to-end tests against test/fake-agy.mjs (what CI runs)
 node test/smoke.mjs --real                         # protocol and models against your real agy, spends no quota
 node test/smoke.mjs --task claude-sonnet-5-5-low   # adds real runs: edit, resume, MCP task, jobs
+```
+
+## Benchmarks
+
+`node bench/bench.mjs` measures what the server itself adds, against the instant fake agy, so the numbers are reproducible and spend no quota. CI runs it on every push for each OS and Node version, and writes the table to the job summary. The raw numbers are uploaded as artifacts. Result on a Windows 11 laptop (Node 26, 20 CPUs):
+
+| Measure | Result |
+|---|---|
+| Cold start (spawn → initialize) | 44 ms median, 61 ms p95 |
+| Idle memory (RSS) | 51 MB |
+| Tool surface sent to the model | 6 tools, ~1,500 tokens |
+| Server overhead per call | 64 ms median, on top of agy's own runtime |
+| Parallel reliability | 40/40 runs completed, 8 at once |
+| Misroutes flagged | 10/10, with 0/10 false alarms |
+| Quota exhaustion | 5/5 tasks completed on the other pool |
+| Crash recovery | result recovered by the next server, about 0.6 s after the run ended |
+
+To compare another MCP server on the same machine, `--server` measures its cold start, memory, tool surface and capabilities the same way:
+
+```bash
+node bench/bench.mjs --server "node /path/to/other-server/index.js" --json other.json
+```
+
+`--real <model>` adds real agy runs, timed direct and through the server (this spends quota).
+
+## Wake-up hook without the plugin
+
+The plugin installs this hook automatically. If you registered the server by hand, add it to `~/.claude/settings.json` so Claude is woken when a background run ends:
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^mcp__antigravity__antigravity_(task|council)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"/absolute/path/to/antigravity-mcp/src/cli.mjs\" await-job",
+            "asyncRewake": true,
+            "timeout": 3600
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
 ## Similar projects

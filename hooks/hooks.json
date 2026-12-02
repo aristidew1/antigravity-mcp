@@ -1,0 +1,19 @@
+{
+  "description": "Wake Claude when a background Antigravity run (antigravity_task or antigravity_council) finishes, so it never has to poll.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^mcp__(plugin_[A-Za-z0-9_-]+_)?antigravity__antigravity_(task|council)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/src/cli.mjs\" await-job",
+            "asyncRewake": true,
+            "timeout": 3600,
+            "statusMessage": "Waiting for the Antigravity run"
+          }
+        ]
+      }
+    ]
+  }
+}

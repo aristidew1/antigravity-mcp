@@ -1,0 +1,60 @@
+{
+  "platform": "win32-x64",
+  "node": "v26.13.1",
+  "cpus": 20,
+  "date": "2026-12-02T21:04:49.533Z",
+  "probe": {
+    "cold_start_median_ms": 50.69180000000001,
+    "cold_start_p95_ms": 56.920500000000004,
+    "server": {
+      "name": "antigravity",
+      "version": "0.2.0"
+    },
+    "protocol": "2025-11-25",
+    "capabilities": [
+      "tools",
+      "logging",
+      "tasks"
+    ],
+    "mcp_tasks": true,
+    "tools": 6,
+    "tool_names": [
+      "antigravity_task",
+      "antigravity_council",
+      "antigravity_job",
+      "antigravity_jobs",
+      "antigravity_models",
+      "antigravity_dashboard"
+    ],
+    "tool_surface_chars": 6120,
+    "tool_surface_tokens_est": 1530,
+    "instructions_chars": 1560,
+    "idle_rss_mb": 51.30078125
+  },
+  "per_call": {
+    "end_to_end_median_ms": 140.11369999999988,
+    "end_to_end_p95_ms": 166.80009999999993,
+    "agy_alone_median_ms": 50.302200000000084,
+    "server_overhead_median_ms": 89.8114999999998
+  },
+  "rss_after_15_runs_mb": 55.0625,
+  "parallel": {
+    "runs": 40,
+    "completed": 40,
+    "wall_ms": 4049.9803999999995,
+    "concurrency_limit": 8,
+    "rss_mb": 57.1328125
+  },
+  "model_verification": {
+    "misroutes_flagged": "10/10",
+    "false_alarms": "0/10"
+  },
+  "quota_fallback": {
+    "completed_on_other_pool": "5/5"
+  },
+  "crash_recovery": {
+    "result_recovered": true,
+    "ms_after_run_ended": 570.0151000000005,
+    "ms_from_restart_to_result": 2155.296700000001
+  }
+}

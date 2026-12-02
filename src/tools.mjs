@@ -6,6 +6,8 @@ import path from "node:path";
 import { parseModels, parseUsage, runAgySync, verifyBackend } from "./agy.mjs";
 import { ACCESS_LEVELS, accessAllowed, checkAllowed } from "./config.mjs";
 import { isTerminal, makeRunDir, pidAlive, writeJson } from "./jobs.mjs";
+import { poolHeadroom, routeModel } from "./routing.mjs";
+import { commitWorktree, createWorktree, discardWorktree, worktreeReport } from "./worktree.mjs";
 
 const MAX_INLINE_PROMPT = 20_000; // Windows command lines cap at 32k chars
 const CATALOGUE_TTL_MS = 10 * 60_000;
@@ -61,8 +63,28 @@ export const toolDefinitions = [
         model: {
           type: "string",
           description:
-            "Model slug from antigravity_models (e.g. gemini-4-neon-high, claude-sonnet-5-5-medium). Omit for agy's default; " +
-            "when resuming, defaults to the model the conversation used.",
+            'Model slug from antigravity_models (e.g. gemini-4-neon-high, claude-sonnet-5-5-medium), or "auto" (the default for a ' +
+            "new conversation): the strongest model of the quota pool with the most quota left. When resuming, defaults to the " +
+            "model the conversation used.",
+        },
+        prefer: {
+          type: "string",
+          enum: ["strong", "fast"],
+          description: 'With model "auto": pick the strongest (default) or the fastest model of that pool.',
+        },
+        fallback: {
+          type: "boolean",
+          description:
+            "If the model's quota pool runs out, re-run automatically once with a model from the other pool. Default true " +
+            'with model "auto", false otherwise.',
+        },
+        isolation: {
+          type: "string",
+          enum: ["none", "worktree"],
+          description:
+            'worktree: run in a new git worktree on branch agy/<id>, starting from HEAD, so the user\'s checkout and other ' +
+            "runs are never touched. Review the result, then commit it on the branch or discard it with antigravity_job. " +
+            "Uncommitted changes in cwd are not copied. Default none.",
         },
         access: {
           type: "string",
@@ -116,6 +138,11 @@ export const toolDefinitions = [
         job_id: { type: "string", description: "A job_id or council_id." },
         wait_seconds: { type: "number", description: "Wait up to this long for it to finish (0-240, default 30)." },
         cancel: { type: "boolean", description: "Stop the job (for a council: every run in it)." },
+        worktree: {
+          type: "string",
+          enum: ["commit", "discard"],
+          description: "For a finished job run with isolation worktree: commit its changes on its agy/<id> branch, or delete the worktree and branch.",
+        },
       },
       required: ["job_id"],
     },
@@ -158,6 +185,9 @@ function summarize(job, catalogue) {
     access: job.meta.access,
     cwd: job.cwd,
   };
+  if (job.meta.routing) out.routing = job.meta.routing;
+  if (job.meta.retriedFrom) out.fallback_from = job.meta.retriedFrom;
+  if (job.meta.worktree) out.worktree = finished ? worktreeReport(job.meta.worktree) : { path: job.meta.worktree.path, branch: job.meta.worktree.branch };
   if (!finished) {
     out.next = `Still ${job.status}. Call antigravity_job with job_id "${job.id}" to wait for it.`;
     if (job.foreign) out.note = "Another running session owns this job; this view follows its saved state.";
@@ -176,9 +206,14 @@ function summarize(job, catalogue) {
     const other = (job.quota || []).find((q) => q.group !== pool && /five hour/i.test(q.window) && q.remaining !== "0%");
     out.quota_exhausted =
       `The user's Antigravity quota for "${pool}" is spent.` +
-      (other ? ` "${other.group}" still has ${other.remaining} of its 5-hour limit: retry with a model from that pool.` : " Wait for the reset.");
+      (job.meta.retriedAs
+        ? ` It was re-run automatically with ${job.meta.retriedAs.model} as job ${job.meta.retriedAs.job_id}.`
+        : other
+          ? ` "${other.group}" still has ${other.remaining} of its 5-hour limit: retry with a model from that pool.`
+          : " Wait for the reset.");
     if (job.quota) out.quota = job.quota;
   }
+  if (job.meta.retriedAs) out.retried_as = job.meta.retriedAs;
   if (r.denied_actions?.length) {
     out.denied_actions = r.denied_actions;
     out.denied_note = "These tools were auto-denied (headless mode cannot prompt). Re-run with access full if the user agrees.";
@@ -189,6 +224,10 @@ function summarize(job, catalogue) {
   if (job.errors?.length) out.errors = job.errors;
   if (job.status === "failed" && !out.error) out.stderr_tail = job.stderrTail || `exit code ${job.exitCode}`;
   if (out.conversation_id) out.next = "Pass conversation_id to antigravity_task to continue this conversation.";
+  if (out.worktree?.path && out.worktree.state !== "removed")
+    out.next =
+      `Review the changes with \`git -C "${out.worktree.path}" diff HEAD\`, then call antigravity_job with worktree "commit" ` +
+      `(commits them on ${out.worktree.branch}, ready to merge) or "discard". ${out.next || ""}`.trim();
   return out;
 }
 
@@ -228,13 +267,16 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     }
     return catalogue;
   }
+  let quotaCache = { at: 0, data: null };
   const quotaNow = () => {
     try {
-      return parseUsage(runAgySync(getBin(), ["usage"], 60_000).stdout);
+      quotaCache = { at: Date.now(), data: parseUsage(runAgySync(getBin(), ["usage"], 60_000).stdout) };
     } catch {
-      return null;
+      quotaCache = { at: Date.now(), data: null };
     }
+    return quotaCache.data;
   };
+  const quotaRecent = () => (Date.now() - quotaCache.at < 60_000 ? quotaCache.data : quotaNow());
   const summarize_ = (job) => summarize(job, catalogue);
   const councils = new Map();
   const councilFile = (id) => path.join(config.stateDir, "councils", `${id}.json`);
@@ -243,12 +285,36 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
   // Runs after every job, including jobs adopted after a restart.
   jobs.onFinish = (job) => {
     const id = job.result?.conversation_id;
-    if (id) sessions.set(id, { cwd: job.cwd, model: job.meta.model, effort: job.meta.effort, addDirs: job.meta.addDirs || [] });
-    if (job.agyError?.status === "RESOURCE_EXHAUSTED") job.quota = quotaNow();
+    if (id)
+      sessions.set(id, {
+        cwd: job.cwd,
+        model: job.meta.model,
+        effort: job.meta.effort,
+        addDirs: job.meta.addDirs || [],
+        worktree: job.meta.worktree || null,
+      });
+    if (job.agyError?.status !== "RESOURCE_EXHAUSTED") return;
+    job.quota = quotaNow();
+    // Quota fallback: re-run once with the best model of another pool. Needs the original
+    // arguments, which only the server that started the job has (they are not saved to disk).
+    if (!job.retryArgs || job.meta.retriedAs || job.status === "cancelled") return;
+    const pool = poolOf(job.meta.model);
+    const route = routeModel(getCatalogue(), job.quota, { prefer: job.retryArgs.prefer, excludePools: [pool] });
+    if (route.error) return job.errors.push(`no fallback: ${route.error}`);
+    const r = prepareTask({ ...job.retryArgs, model: route.model, _worktree: job.meta.worktree, _cwd: job.cwd });
+    if (r.error) return job.errors.push(`fallback failed: ${r.error}`);
+    r.spec.meta.retriedFrom = { job_id: job.id, model: job.meta.model, reason: `quota for "${pool}" is spent` };
+    r.spec.meta.routing = `fallback: ${route.reason}`;
+    const next = jobs.submit(r.spec);
+    job.meta.retriedAs = { job_id: next.id, model: route.model };
+    job.retryArgs = null;
   };
   // A queued job may wait a while: check its folders again right before agy starts.
   jobs.beforeStart = (job) => {
-    for (const d of [job.cwd, ...(job.meta.addDirs || [])]) {
+    const dirs = [...(job.meta.addDirs || [])];
+    if (job.meta.worktree) dirs.push(job.meta.worktree.repo); // the worktree itself is ours; its repo must stay allowed
+    else dirs.push(job.cwd);
+    for (const d of dirs) {
       const r = checkAllowed(d, config);
       if (r.error) return `refused at start: ${r.error}`;
       if (r.path !== d) return `refused at start: ${d} now resolves to ${r.path}`;
@@ -262,12 +328,30 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     if (!prompt) return { error: "prompt is required." };
     const prev = args.conversation_id ? sessions.get(args.conversation_id) || {} : {};
 
-    if (!args.cwd && !prev.cwd) return { error: "cwd is required for a new conversation (absolute path)." };
-    const cwdCheck = checkAllowed(args.cwd || prev.cwd, config);
-    if (cwdCheck.error) return { error: `cwd ${cwdCheck.error}` };
-    const cwd = cwdCheck.path; // agy gets the path that was checked, not the one that was asked for
+    let cwd;
+    let worktree = args._worktree || null;
+    if (args._cwd) cwd = args._cwd; // a fallback re-run: same folder as the run it replaces
+    else if (!args.cwd && prev.worktree && fs.existsSync(prev.cwd || "")) {
+      cwd = prev.cwd; // resuming in the worktree this conversation was given
+      worktree = prev.worktree;
+    } else {
+      if (!args.cwd && !prev.cwd) return { error: "cwd is required for a new conversation (absolute path)." };
+      const cwdCheck = checkAllowed(args.cwd || prev.cwd, config);
+      if (cwdCheck.error) return { error: `cwd ${cwdCheck.error}` };
+      cwd = cwdCheck.path; // agy gets the path that was checked, not the one that was asked for
+    }
+    if (args.isolation && !["none", "worktree"].includes(args.isolation)) return { error: 'isolation must be "none" or "worktree".' };
 
-    const model = args.model || prev.model;
+    const requested = args.model || prev.model || "auto";
+    let model = requested;
+    let routing = null;
+    if (requested === "auto") {
+      const route = routeModel(getCatalogue(), quotaRecent(), { prefer: args.prefer });
+      if (route.error) return { error: route.error };
+      model = route.model;
+      routing = `auto: ${route.model}, the ${route.reason}`;
+    }
+    const fallback = args.fallback ?? requested === "auto";
     const effort = args.effort || prev.effort;
     const access = args.access || "read-only";
     if (!ACCESS[access]) return { error: `access must be one of ${ACCESS_LEVELS.join(", ")}.` };
@@ -294,6 +378,14 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     if (model && known && !known.some((m) => m.model === model))
       return { error: `Unknown model "${model}". Available: ${known.map((m) => m.model).join(", ")}` };
 
+    // Last, once everything else is valid, so a refused call leaves no worktree behind.
+    if (args.isolation === "worktree" && !worktree) {
+      const wt = createWorktree(cwd, config.stateDir);
+      if (wt.error) return { error: wt.error };
+      cwd = wt.cwd;
+      worktree = { path: wt.path, branch: wt.branch, repo: wt.repo, base: wt.base };
+    }
+
     const runDir = makeRunDir();
     const logFile = path.join(runDir, "agy.log");
     flags.push("--log-file", logFile);
@@ -312,11 +404,14 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
         runDir,
         logFile,
         hardTimeoutMs: (timeout + 90) * 1000,
+        fallback,
         meta: {
           model,
           effort,
           access,
           addDirs,
+          routing,
+          worktree,
           conversationId: args.conversation_id || null,
           councilId: args.councilId || null,
           role: args.role || null,
@@ -332,25 +427,38 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
       ctx.progress?.(`antigravity job ${j.id}: ${j.status}`);
       ctx.setStatusMessage?.(`agy job ${j.id} is ${j.status}.`);
     };
+    const next = (j) => (j.meta?.retriedAs ? jobs.get(j.meta.retriedAs.job_id) : null);
     if (ctx.asTask) {
-      // A task ends when the job ends, however long it queued: no wait budget.
-      ctx.onCancel?.(() => jobs.cancel(job));
+      // A task ends when the job (and its quota fallback, if any) ends, however long it queued.
+      let current = job;
+      ctx.onCancel?.(() => jobs.cancel(current));
       ctx.setStatusMessage?.(`agy job ${job.id} is ${job.status}.`);
-      const timer = setInterval(() => tick(job), 5000);
+      const timer = setInterval(() => tick(current), 5000);
       try {
-        await job.done;
+        for (;;) {
+          await current.done;
+          const n = next(current);
+          if (!n) break;
+          current = n;
+        }
       } finally {
         clearInterval(timer);
       }
-      return job;
+      return current;
     }
-    return jobs.wait(job, clampWait(args.wait_seconds, defaultWait), tick);
+    const deadline = Date.now() + clampWait(args.wait_seconds, defaultWait) * 1000;
+    let current = await jobs.wait(job, (deadline - Date.now()) / 1000, tick);
+    for (let n = next(current); n; n = next(current)) current = await jobs.wait(n, Math.max(0, deadline - Date.now()) / 1000, tick);
+    return current;
   }
 
   async function startTask(args, ctx) {
-    const { error, spec } = prepareTask({ ...args, councilId: undefined, role: undefined });
+    const clean = { ...args, councilId: undefined, role: undefined, _worktree: undefined, _cwd: undefined };
+    const { error, spec } = prepareTask(clean);
     if (error) return text(error, true);
-    const job = await waitFor(jobs.submit(spec), args, ctx, 50);
+    const submitted = jobs.submit(spec);
+    if (spec.fallback) submitted.retryArgs = { ...clean, conversation_id: args.conversation_id };
+    const job = await waitFor(submitted, args, ctx, 50);
     const s = summarize_(job);
     return text(s, (job.status === "failed" && !s.response) || job.status === "cancelled");
   }
@@ -587,6 +695,30 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
         }
         let job = jobs.get(id);
         if (!job) return text(`Unknown job_id "${id}".`, true);
+        // A quota fallback replaced this run: follow it to the run that counts.
+        for (let i = 0; i < 5 && job.meta?.retriedAs; i++) job = jobs.get(job.meta.retriedAs.job_id) || job;
+        if (args.worktree) {
+          const wt = job.meta?.worktree;
+          if (!wt) return text("This job did not run in a worktree (isolation was not \"worktree\").", true);
+          if (!isTerminal(job.status)) return text("Wait for the job to finish before committing or discarding its worktree.", true);
+          if (args.worktree === "commit") {
+            const r = commitWorktree(wt, `agy job ${job.id}: ${job.meta.promptPreview || "Antigravity changes"}`, config.stateDir);
+            if (r.error) return text(r.error, true);
+            return text({
+              job_id: job.id,
+              branch: wt.branch,
+              commit: r.commit,
+              worktree: worktreeReport(wt),
+              next: `Merge it into the repo with \`git -C "${wt.repo}" merge ${wt.branch}\`, then discard the worktree with antigravity_job worktree "discard".`,
+            });
+          }
+          if (args.worktree === "discard") {
+            const r = discardWorktree(wt);
+            if (r.error) return text(r.error, true);
+            return text({ job_id: job.id, discarded: wt.path, branch_deleted: wt.branch });
+          }
+          return text('worktree must be "commit" or "discard".', true);
+        }
         if (args.cancel) {
           const r = jobs.cancel(job);
           const s = summarize_(job);
@@ -594,6 +726,11 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
           return text(s);
         }
         job = await jobs.wait(job, clampWait(args.wait_seconds, 30), (j) => ctx.progress?.(`antigravity job ${j.id}: ${j.status}`));
+        for (let i = 0; i < 5 && job.meta?.retriedAs; i++) {
+          const n = jobs.get(job.meta.retriedAs.job_id);
+          if (!n) break;
+          job = await jobs.wait(n, clampWait(args.wait_seconds, 30), () => {});
+        }
         return text(summarize_(job));
       }
       case "antigravity_jobs": {
@@ -616,7 +753,15 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
         const models = getCatalogue(true);
         if (!models) return text("agy could not list its models (is it installed and signed in?).", true);
         const quota = quotaNow();
-        return text({ models, quota, council_default: pickCouncilModels(models, quota) });
+        const strong = routeModel(models, quota, { prefer: "strong" });
+        const fast = routeModel(models, quota, { prefer: "fast" });
+        return text({
+          models,
+          quota,
+          pool_headroom: poolHeadroom(quota),
+          auto: { strong: strong.model || strong.error, fast: fast.model || fast.error },
+          council_default: pickCouncilModels(models, quota),
+        });
       }
       case "antigravity_dashboard": {
         if (!config.dashboard) return text("The dashboard is disabled (AGY_MCP_DASHBOARD=0).", true);
