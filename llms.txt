@@ -1,8 +1,8 @@
-# claude-antigravity-mcp
+# antigravity-mcp
 
 > MCP server for the Google Antigravity CLI (`agy`). It lets Claude Code, Claude Desktop, OpenAI Codex, Cursor, Windsurf, Gemini CLI or any MCP client delegate tasks to Antigravity models (Gemini 4, Claude, GPT) through the user's own Antigravity account, with no API key. Features: read-only / edit / full access enforced by agy, allowed-folder restrictions, crash-safe jobs persisted on disk, native MCP Tasks (spec 2025-11-25), a multi-model council with a judge, backend verification, quota-aware errors, a local dashboard, a client installer and a Claude Code plugin. Plain Node.js 20+, zero dependencies, stdio transport, CI on Windows, macOS and Linux. Tested with agy 1.5.22. MIT license. Unofficial.
 
-Install: install `agy` and sign in once, then either `/plugin marketplace add aristidew1/claude-antigravity-mcp` + `/plugin install antigravity-mcp@antigravity` in Claude Code, or `git clone https://github.com/aristidew1/claude-antigravity-mcp` and `node src/cli.mjs install` (registers it with Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI and Codex). `node src/cli.mjs --check` diagnoses the setup.
+Install: install `agy` and sign in once, then either `/plugin marketplace add aristidew1/antigravity-mcp` + `/plugin install antigravity-mcp@antigravity` in Claude Code, or `git clone https://github.com/aristidew1/antigravity-mcp` and `node src/cli.mjs install` (registers it with Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI and Codex). `node src/cli.mjs --check` diagnoses the setup.
 
 Tools:
 - `antigravity_task(prompt, cwd, model?, effort?, access?, sandbox?, conversation_id?, add_dirs?, timeout_seconds?, wait_seconds?)`: runs `agy --print`. Returns response, conversation_id, served_by, changed_files, denied_actions, usage, or a job_id if still running.
@@ -20,18 +20,18 @@ Access levels: `read-only` (default, `agy --mode plan`, no changes), `edit` (`--
 
 ## Docs
 
-- [README](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/README.md): install, client configs (Claude Code, Claude Desktop, Cursor, Codex), tools, access levels, FAQ
-- [AGENTS.md](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/AGENTS.md): code layout and rules for agents working on this repo
+- [README](https://github.com/aristidew1/antigravity-mcp/blob/main/README.md): install, client configs (Claude Code, Claude Desktop, Cursor, Codex), tools, access levels, FAQ
+- [AGENTS.md](https://github.com/aristidew1/antigravity-mcp/blob/main/AGENTS.md): code layout and rules for agents working on this repo
 
 ## Source
 
-- [src/cli.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/cli.mjs): entry point, `--check`, `install`, `uninstall`, `dashboard`, `--version`
-- [src/tools.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/tools.mjs): tool schemas and agy argument building
-- [src/jobs.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/jobs.mjs): persisted job queue, detached agy runs, adoption after restarts, conversation store
-- [src/config.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/config.mjs): settings, allowed folders, access cap
-- [src/dashboard.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/dashboard.mjs): local dashboard
-- [src/install.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/install.mjs): client installer
-- [src/agy.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/agy.mjs): agy discovery and output parsing
-- [src/mcp.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/mcp.mjs): minimal stdio JSON-RPC MCP server with MCP Tasks
-- [test/smoke.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/test/smoke.mjs): end-to-end tests
-- [test/fake-agy.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/test/fake-agy.mjs): fake agy for offline tests and CI
+- [src/cli.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/cli.mjs): entry point, `--check`, `install`, `uninstall`, `dashboard`, `--version`
+- [src/tools.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/tools.mjs): tool schemas and agy argument building
+- [src/jobs.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/jobs.mjs): persisted job queue, detached agy runs, adoption after restarts, conversation store
+- [src/config.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/config.mjs): settings, allowed folders, access cap
+- [src/dashboard.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/dashboard.mjs): local dashboard
+- [src/install.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/install.mjs): client installer
+- [src/agy.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/agy.mjs): agy discovery and output parsing
+- [src/mcp.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/src/mcp.mjs): minimal stdio JSON-RPC MCP server with MCP Tasks
+- [test/smoke.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/test/smoke.mjs): end-to-end tests
+- [test/fake-agy.mjs](https://github.com/aristidew1/antigravity-mcp/blob/main/test/fake-agy.mjs): fake agy for offline tests and CI

@@ -10,7 +10,7 @@ An MCP server over stdio that wraps the Google Antigravity CLI (`agy` 1.5.x). It
 
 1. `agy --version` must work, and the user must have signed in once by running `agy` interactively. Never handle their Google credentials yourself.
 2. Run `node src/cli.mjs --check`. It prints the agy path, its version, the sign-in state and the quota.
-3. Run `node src/cli.mjs install --dry-run`, show the user the plan, then run it without `--dry-run` once they agree. In Claude Code the plugin works too: `/plugin marketplace add aristidew1/claude-antigravity-mcp`, then `/plugin install antigravity-mcp@antigravity`.
+3. Run `node src/cli.mjs install --dry-run`, show the user the plan, then run it without `--dry-run` once they agree. In Claude Code the plugin works too: `/plugin marketplace add aristidew1/antigravity-mcp`, then `/plugin install antigravity-mcp@antigravity`.
 4. If the user's projects are outside their home folder, add them to `allowed_roots` in the server's `config.json` (`--check` shows where it is).
 5. Real `antigravity_task` runs spend the user's Antigravity quota. Ask before running them.
 

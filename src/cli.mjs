@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// claude-antigravity-mcp: let Claude, Codex, Cursor or any MCP client delegate work to Google
+// antigravity-mcp: let Claude, Codex, Cursor or any MCP client delegate work to Google
 // Antigravity through the official Antigravity CLI (agy) and the user's own account.
 //
 //   node src/cli.mjs                       run the MCP server on stdio
@@ -57,7 +57,7 @@ function check() {
     lines.push(`config:   INVALID: ${e.message}`);
   }
   lines.push(`node:     ${process.version}`);
-  process.stderr.write(`claude-antigravity-mcp ${pkg.version}\n${lines.join("\n")}\n${ok ? "OK" : "PROBLEMS FOUND"}\n`);
+  process.stderr.write(`antigravity-mcp ${pkg.version}\n${lines.join("\n")}\n${ok ? "OK" : "PROBLEMS FOUND"}\n`);
   process.exit(ok ? 0 : 1);
 }
 

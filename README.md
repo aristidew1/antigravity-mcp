@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="claude-antigravity-mcp: MCP server for the Google Antigravity CLI (agy)" width="100%">
+  <img src="assets/banner.svg" alt="antigravity-mcp: MCP server for the Google Antigravity CLI (agy)" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/aristidew1/claude-antigravity-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/aristidew1/claude-antigravity-mcp/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/aristidew1/antigravity-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/aristidew1/antigravity-mcp/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://modelcontextprotocol.io"><img alt="MCP 2025-11-25 with Tasks" src="https://img.shields.io/badge/MCP-2025--11--25%20%2B%20Tasks-00ADD8"></a>
   <img alt="Node.js 20+" src="https://img.shields.io/badge/node-%E2%89%A520-339933">
@@ -14,7 +14,7 @@
 
 # Antigravity MCP server (agy MCP) for Claude Code, Codex and Cursor
 
-**claude-antigravity-mcp** is an MCP server for the **Google Antigravity CLI (`agy`)**. It lets Claude Code, Claude Desktop, OpenAI Codex, Cursor, Windsurf, Gemini CLI or any other MCP client hand tasks to Antigravity: Gemini 4, Claude or GPT models, through your own Antigravity account. You don't need an API key.
+**antigravity-mcp** is an MCP server for the **Google Antigravity CLI (`agy`)**. It lets Claude Code, Claude Desktop, OpenAI Codex, Cursor, Windsurf, Gemini CLI or any other MCP client hand tasks to Antigravity: Gemini 4, Claude or GPT models, through your own Antigravity account. You don't need an API key.
 
 ## Features
 
@@ -46,17 +46,17 @@
    **Claude Code plugin** (adds the server and a delegation skill):
 
    ```text
-   /plugin marketplace add aristidew1/claude-antigravity-mcp
+   /plugin marketplace add aristidew1/antigravity-mcp
    /plugin install antigravity-mcp@antigravity
    ```
-   Recent Claude Code versions can do both steps at once: `/plugin install antigravity-mcp --marketplace aristidew1/claude-antigravity-mcp`.
+   Recent Claude Code versions can do both steps at once: `/plugin install antigravity-mcp --marketplace aristidew1/antigravity-mcp`.
 
    **Any MCP client**: clone the repo, check the setup, and register the server with every client found on the machine (Claude Code, Claude Desktop, Cursor, Windsurf, Gemini CLI, Codex):
 
    ```bash
-   git clone https://github.com/aristidew1/claude-antigravity-mcp
-   node claude-antigravity-mcp/src/cli.mjs --check
-   node claude-antigravity-mcp/src/cli.mjs install            # --dry-run to preview, --client cursor,codex to choose
+   git clone https://github.com/aristidew1/antigravity-mcp
+   node antigravity-mcp/src/cli.mjs --check
+   node antigravity-mcp/src/cli.mjs install            # --dry-run to preview, --client cursor,codex to choose
    ```
 
 3. Restart your client and ask something like: *"Ask Antigravity with gemini-4-neon-high to review src/ in read-only mode."*, or *"Hold an Antigravity council on whether this migration is safe."*
@@ -66,7 +66,7 @@
 Paste this into Claude Code, Codex or any coding agent:
 
 ```text
-Install the MCP server from https://github.com/aristidew1/claude-antigravity-mcp.
+Install the MCP server from https://github.com/aristidew1/antigravity-mcp.
 1. Check that `agy --version` works. If it doesn't, tell me to install the Antigravity CLI and sign in.
 2. Clone the repo into a tools folder and run `node src/cli.mjs --check`. Show me the output.
 3. Run `node src/cli.mjs install --dry-run`, show me the plan, and run it without --dry-run once I agree.
@@ -84,7 +84,7 @@ JSON clients (`claude_desktop_config.json`, `~/.cursor/mcp.json`, `~/.codeium/wi
   "mcpServers": {
     "antigravity": {
       "command": "node",
-      "args": ["C:\\path\\to\\claude-antigravity-mcp\\src\\cli.mjs"]
+      "args": ["C:\\path\\to\\antigravity-mcp\\src\\cli.mjs"]
     }
   }
 }
@@ -95,10 +95,10 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.antigravity]
 command = "node"
-args = ["/absolute/path/to/claude-antigravity-mcp/src/cli.mjs"]
+args = ["/absolute/path/to/antigravity-mcp/src/cli.mjs"]
 ```
 
-Claude Code: `claude mcp add -s user antigravity -- node /absolute/path/to/claude-antigravity-mcp/src/cli.mjs`
+Claude Code: `claude mcp add -s user antigravity -- node /absolute/path/to/antigravity-mcp/src/cli.mjs`
 </details>
 
 ## Tools
@@ -122,7 +122,7 @@ Claude Code: `claude mcp add -s user antigravity -- node /absolute/path/to/claud
 
 ## Configuration
 
-Settings come from the MCP server's `env` block first, then from `config.json` in the state folder (`%LOCALAPPDATA%\claude-antigravity-mcp\` on Windows, `~/.claude-antigravity-mcp/` elsewhere):
+Settings come from the MCP server's `env` block first, then from `config.json` in the state folder (`%LOCALAPPDATA%\antigravity-mcp\` on Windows, `~/.antigravity-mcp/` elsewhere):
 
 ```json
 {

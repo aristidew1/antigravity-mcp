@@ -16,8 +16,12 @@ export const ACCESS_LEVELS = ["read-only", "edit", "full"];
 
 export function defaultStateDir() {
   if (process.env.AGY_MCP_STATE_DIR) return path.resolve(process.env.AGY_MCP_STATE_DIR);
-  if (IS_WIN && process.env.LOCALAPPDATA) return path.join(process.env.LOCALAPPDATA, "claude-antigravity-mcp");
-  return path.join(os.homedir(), ".claude-antigravity-mcp");
+  const base = IS_WIN && process.env.LOCALAPPDATA ? process.env.LOCALAPPDATA : os.homedir();
+  const dot = IS_WIN && process.env.LOCALAPPDATA ? "" : ".";
+  const dir = path.join(base, `${dot}antigravity-mcp`);
+  // Before the rename to antigravity-mcp, the folder was claude-antigravity-mcp: keep using it if it is there.
+  const legacy = path.join(base, `${dot}claude-antigravity-mcp`);
+  return !fs.existsSync(dir) && fs.existsSync(legacy) ? legacy : dir;
 }
 
 function readFileConfig(stateDir) {

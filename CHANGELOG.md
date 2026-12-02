@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Renamed from claude-antigravity-mcp to antigravity-mcp: it works with any MCP client, not only Claude. Old GitHub links redirect, and an existing claude-antigravity-mcp state folder keeps being used.
+
 ## 0.2.0 (2026-12-02)
 
 - **Crash-safe jobs**: every job is saved to disk, and agy runs detached with its output in files. A server that starts after a crash, a restart or a client disconnect adopts unfinished jobs and returns their results. Any session can read any job.
