@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseModels, parseUsage, runAgySync, verifyBackend } from "./agy.mjs";
 import { ACCESS_LEVELS, accessAllowed, checkAllowed } from "./config.mjs";
-import { isTerminal, makeRunDir } from "./jobs.mjs";
+import { isTerminal, makeRunDir, pidAlive, writeJson } from "./jobs.mjs";
 
 const MAX_INLINE_PROMPT = 20_000; // Windows command lines cap at 32k chars
 const CATALOGUE_TTL_MS = 10 * 60_000;
@@ -246,6 +246,15 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     if (id) sessions.set(id, { cwd: job.cwd, model: job.meta.model, effort: job.meta.effort, addDirs: job.meta.addDirs || [] });
     if (job.agyError?.status === "RESOURCE_EXHAUSTED") job.quota = quotaNow();
   };
+  // A queued job may wait a while: check its folders again right before agy starts.
+  jobs.beforeStart = (job) => {
+    for (const d of [job.cwd, ...(job.meta.addDirs || [])]) {
+      const r = checkAllowed(d, config);
+      if (r.error) return `refused at start: ${r.error}`;
+      if (r.path !== d) return `refused at start: ${d} now resolves to ${r.path}`;
+    }
+    return null;
+  };
 
   /** Validate a run and build agy's argv. → { error } | { spec } */
   function prepareTask(args) {
@@ -253,10 +262,10 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     if (!prompt) return { error: "prompt is required." };
     const prev = args.conversation_id ? sessions.get(args.conversation_id) || {} : {};
 
-    const cwd = args.cwd || prev.cwd;
-    if (!cwd) return { error: "cwd is required for a new conversation (absolute path)." };
-    const cwdProblem = checkAllowed(cwd, config);
-    if (cwdProblem) return { error: `cwd ${cwdProblem}` };
+    if (!args.cwd && !prev.cwd) return { error: "cwd is required for a new conversation (absolute path)." };
+    const cwdCheck = checkAllowed(args.cwd || prev.cwd, config);
+    if (cwdCheck.error) return { error: `cwd ${cwdCheck.error}` };
+    const cwd = cwdCheck.path; // agy gets the path that was checked, not the one that was asked for
 
     const model = args.model || prev.model;
     const effort = args.effort || prev.effort;
@@ -265,10 +274,11 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     if (!accessAllowed(access, config))
       return { error: `access "${access}" is above this server's limit ("${config.maxAccess}", set by AGY_MCP_MAX_ACCESS or max_access in ${config.configFile}).` };
     if (effort && !EFFORTS.includes(effort)) return { error: `effort must be one of ${EFFORTS.join(", ")}.` };
-    const addDirs = [...new Set([...(prev.addDirs || []), ...(args.add_dirs || [])])];
-    for (const d of addDirs) {
-      const p = checkAllowed(d, config);
-      if (p) return { error: `add_dirs: ${p}` };
+    const addDirs = [];
+    for (const d of new Set([...(prev.addDirs || []), ...(args.add_dirs || [])])) {
+      const r = checkAllowed(d, config);
+      if (r.error) return { error: `add_dirs: ${r.error}` };
+      if (!addDirs.includes(r.path)) addDirs.push(r.path);
     }
     const timeout = Number.isFinite(args.timeout_seconds) && args.timeout_seconds > 0 ? args.timeout_seconds : 1800;
 
@@ -323,9 +333,16 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
       ctx.setStatusMessage?.(`agy job ${j.id} is ${j.status}.`);
     };
     if (ctx.asTask) {
+      // A task ends when the job ends, however long it queued: no wait budget.
       ctx.onCancel?.(() => jobs.cancel(job));
       ctx.setStatusMessage?.(`agy job ${job.id} is ${job.status}.`);
-      return jobs.wait(job, job.hardTimeoutMs / 1000 + 120, tick);
+      const timer = setInterval(() => tick(job), 5000);
+      try {
+        await job.done;
+      } finally {
+        clearInterval(timer);
+      }
+      return job;
     }
     return jobs.wait(job, clampWait(args.wait_seconds, defaultWait), tick);
   }
@@ -333,43 +350,47 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
   async function startTask(args, ctx) {
     const { error, spec } = prepareTask({ ...args, councilId: undefined, role: undefined });
     if (error) return text(error, true);
-    const job = jobs.submit(spec);
-    await waitFor(job, args, ctx, 50);
+    const job = await waitFor(jobs.submit(spec), args, ctx, 50);
     const s = summarize_(job);
     return text(s, (job.status === "failed" && !s.response) || job.status === "cancelled");
   }
 
   // ---------- council ----------
 
+  const COUNCIL_DONE = new Set(["completed", "partial", "failed", "cancelled"]);
+  const councilCancelFile = (id) => path.join(config.stateDir, "councils", `${id}.cancel`);
+
   function saveCouncil(c) {
-    const { done, ...data } = c;
-    try {
-      fs.mkdirSync(path.dirname(councilFile(c.id)), { recursive: true });
-      fs.writeFileSync(councilFile(c.id), JSON.stringify(data, null, 2));
-    } catch {
-      /* best effort */
-    }
+    const { done, foreign, ...data } = c;
+    writeJson(councilFile(c.id), data);
   }
 
-  function getCouncil(id) {
-    if (councils.has(id)) return councils.get(id);
+  function readCouncil(id) {
     if (!/^council-[a-f0-9]{8,32}$/.test(id)) return null;
     try {
-      const c = JSON.parse(fs.readFileSync(councilFile(id), "utf8"));
-      if (!isTerminal(c.status)) {
-        // The server that ran it is gone; the runs themselves were saved.
-        const members = c.memberIds.map((m) => jobs.get(m)).filter(Boolean);
-        if (members.every((j) => isTerminal(j.status)) && (!c.judgeId || isTerminal(jobs.get(c.judgeId)?.status))) {
-          c.status = members.some((j) => j.status === "completed") ? "completed" : "failed";
-          if (!c.judgeId && c.judgeModel) c.errors = [...(c.errors || []), "The server restarted before the judge ran; only the individual answers are available."];
-          c.finishedAt = Date.now();
-          saveCouncil(c);
-        }
-      }
-      return c;
+      return JSON.parse(fs.readFileSync(councilFile(id), "utf8"));
     } catch {
       return null;
     }
+  }
+
+  /** A council from memory or disk. One whose server died is finalized from its saved runs. */
+  function getCouncil(id) {
+    if (councils.has(id)) return councils.get(id);
+    const c = readCouncil(id);
+    if (!c || COUNCIL_DONE.has(c.status)) return c;
+    if (c.ownerPid !== process.pid && pidAlive(c.ownerPid)) return { ...c, foreign: true };
+    const members = c.memberIds.map((m) => jobs.get(m)).filter(Boolean);
+    const judge = c.judgeId ? jobs.get(c.judgeId) : null;
+    if (members.every((j) => isTerminal(j.status)) && (!judge || isTerminal(judge.status))) {
+      const answered = members.some((j) => j.status === "completed");
+      const synthesized = judge?.status === "completed";
+      c.status = !answered ? "failed" : c.judgeModel && !synthesized ? "partial" : "completed";
+      if (c.judgeModel && !judge) c.errors = [...(c.errors || []), "The server stopped before the judge ran; only the individual answers are available."];
+      c.finishedAt = Date.now();
+      saveCouncil(c);
+    }
+    return c;
   }
 
   function summarizeCouncil(c) {
@@ -388,6 +409,7 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
         ...(s.quota_exhausted ? { quota_exhausted: s.quota_exhausted } : {}),
       };
     };
+    const done = COUNCIL_DONE.has(c.status);
     const out = {
       council_id: c.id,
       status: c.status,
@@ -395,10 +417,12 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
       cwd: c.cwd,
       models: c.models,
       answers: c.memberIds.map(answer),
-      synthesis: c.judgeId ? answer(c.judgeId) : c.judgeModel ? (isTerminal(c.status) ? null : "pending") : "disabled",
+      synthesis: c.judgeId ? answer(c.judgeId) : c.judgeModel ? (done ? null : "pending") : "disabled",
     };
+    if (c.status === "partial") out.note = "The models answered but the judge did not produce a synthesis: read the individual answers.";
     if (c.errors?.length) out.errors = c.errors;
-    if (!isTerminal(c.status)) out.next = `Still running. Call antigravity_job with job_id "${c.id}" to wait for it.`;
+    if (c.foreign) out.note = "Another running session owns this council; this view follows its saved state.";
+    if (!done) out.next = `Still running. Call antigravity_job with job_id "${c.id}" to wait for it.`;
     return out;
   }
 
@@ -416,6 +440,27 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     ].join("\n\n");
   }
 
+  /** → true if the council was running and is now cancelled (or, for another session's council, asked to stop). */
+  function cancelCouncil(c) {
+    if (COUNCIL_DONE.has(c.status)) return false;
+    if (c.foreign) {
+      try {
+        fs.writeFileSync(councilCancelFile(c.id), String(process.pid));
+      } catch {
+        /* the member requests below still stop the runs */
+      }
+    } else c.status = "cancelled";
+    for (const id of [...c.memberIds, c.judgeId].filter(Boolean)) {
+      const j = jobs.get(id);
+      if (j) jobs.cancel(j);
+    }
+    if (!c.foreign && !c.done) {
+      c.finishedAt = Date.now();
+      saveCouncil(c);
+    }
+    return true;
+  }
+
   async function startCouncil(args, ctx) {
     const prompt = String(args.prompt || "").trim();
     if (!prompt) return text("prompt is required.", true);
@@ -427,22 +472,26 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     }
     if (models.length < 2 || models.length > 5) return text(`A council needs 2 to 5 different models (got ${models.length}).`, true);
     const judgeModel = args.judge_model === "none" ? null : args.judge_model || models[0];
+    if (judgeModel && known && !known.some((m) => m.model === judgeModel)) return text(`Unknown judge_model "${judgeModel}".`, true);
 
     const base = { prompt, cwd: args.cwd, effort: args.effort, add_dirs: args.add_dirs, timeout_seconds: args.timeout_seconds, access: "read-only" };
     const specs = [];
     for (const model of models) {
       const r = prepareTask({ ...base, model, role: "member" });
-      if (r.error) return text(`${model}: ${r.error}`, true);
+      if (r.error) {
+        for (const s of specs) fs.rm(s.runDir, { recursive: true, force: true }, () => {});
+        return text(`${model}: ${r.error}`, true);
+      }
       specs.push(r.spec);
     }
-    if (judgeModel && known && !known.some((m) => m.model === judgeModel)) return text(`Unknown judge_model "${judgeModel}".`, true);
 
     const c = {
       id: `council-${crypto.randomBytes(6).toString("hex")}`,
       kind: "council",
       status: "running",
+      ownerPid: process.pid,
       prompt,
-      cwd: args.cwd,
+      cwd: specs[0].cwd,
       models,
       judgeModel,
       memberIds: [],
@@ -459,45 +508,64 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
     saveCouncil(c);
 
     c.done = (async () => {
-      const members = c.memberIds.map((id) => jobs.get(id));
-      await Promise.all(members.map((j) => j.done));
-      const answered = members.filter((j) => j.status === "completed");
-      if (judgeModel && answered.length && c.status !== "cancelled") {
-        const r = prepareTask({ ...base, prompt: judgePrompt(c, members), model: judgeModel, role: "judge" });
-        if (r.error) c.errors.push(`judge: ${r.error}`);
-        else {
-          r.spec.meta.councilId = c.id;
-          const judge = jobs.submit(r.spec);
-          c.judgeId = judge.id;
-          saveCouncil(c);
-          await judge.done;
+      let judge = null;
+      try {
+        const members = c.memberIds.map((id) => jobs.get(id));
+        await Promise.all(members.map((j) => j.done));
+        if (fs.existsSync(councilCancelFile(c.id))) {
+          fs.rmSync(councilCancelFile(c.id), { force: true });
+          c.status = "cancelled";
         }
+        const answered = members.filter((j) => j.status === "completed");
+        if (judgeModel && answered.length && c.status !== "cancelled") {
+          if (jobs.closing) c.errors.push("judge: not started because the server is shutting down");
+          else {
+            const r = prepareTask({ ...base, prompt: judgePrompt(c, members), model: judgeModel, role: "judge" });
+            if (r.error) c.errors.push(`judge: ${r.error}`);
+            else {
+              r.spec.meta.councilId = c.id;
+              judge = jobs.submit(r.spec);
+              c.judgeId = judge.id;
+              saveCouncil(c);
+              await judge.done;
+              if (judge.status !== "completed")
+                c.errors.push(`judge ${judge.status}: ${judge.result?.error || judge.agyError?.short_error || "no synthesis"}`);
+            }
+          }
+        }
+        if (c.status !== "cancelled")
+          c.status = !answered.length ? "failed" : judgeModel && judge?.status !== "completed" ? "partial" : "completed";
+      } catch (e) {
+        c.errors.push(`council: ${e.message}`);
+        if (c.status !== "cancelled") c.status = "failed";
+      } finally {
+        c.finishedAt = Date.now();
+        saveCouncil(c);
       }
-      if (c.status !== "cancelled") c.status = answered.length ? "completed" : "failed";
-      c.finishedAt = Date.now();
-      saveCouncil(c);
       return c;
     })();
 
-    const cancelAll = () => {
-      c.status = "cancelled";
-      for (const id of [...c.memberIds, c.judgeId].filter(Boolean)) {
-        const j = jobs.get(id);
-        if (j) jobs.cancel(j);
-      }
-    };
-    await waitCouncil(c, args, ctx, 60, cancelAll);
+    if (ctx.asTask) ctx.onCancel?.(() => cancelCouncil(c));
+    await waitCouncil(c, ctx.asTask ? 7 * 24 * 3600 : clampWait(args.wait_seconds, 60));
     const s = summarizeCouncil(c);
     return text(s, c.status === "failed" || c.status === "cancelled");
   }
 
-  async function waitCouncil(c, args, ctx, defaultWait, cancelAll) {
-    if (!c.done) return; // loaded from disk: nothing to wait on in this server
-    if (ctx.asTask) ctx.onCancel?.(cancelAll);
-    const seconds = ctx.asTask ? 24 * 3600 : clampWait(args.wait_seconds, defaultWait);
-    let timer;
-    await Promise.race([c.done, new Promise((r) => (timer = setTimeout(r, seconds * 1000)))]);
-    clearTimeout(timer);
+  /** Wait for a council: on its promise if this server runs it, else by following its file. */
+  async function waitCouncil(c, seconds) {
+    if (c.done) {
+      let timer;
+      await Promise.race([c.done, new Promise((r) => (timer = setTimeout(r, seconds * 1000)))]);
+      clearTimeout(timer);
+      return c;
+    }
+    const deadline = Date.now() + seconds * 1000;
+    let cur = c;
+    while (!COUNCIL_DONE.has(cur.status) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, Math.min(1500, Math.max(0, deadline - Date.now()))));
+      cur = getCouncil(c.id) || cur;
+    }
+    return cur;
   }
 
   // ---------- dispatch ----------
@@ -511,30 +579,21 @@ export function createToolHandler({ jobs, sessions, getBin, config }) {
       case "antigravity_job": {
         const id = String(args.job_id || "");
         if (id.startsWith("council-")) {
-          const c = getCouncil(id);
+          let c = getCouncil(id);
           if (!c) return text(`Unknown council_id "${id}".`, true);
-          const cancelAll = () => {
-            c.status = "cancelled";
-            for (const m of [...c.memberIds, c.judgeId].filter(Boolean)) {
-              const j = jobs.get(m);
-              if (j) jobs.cancel(j);
-            }
-            if (!c.done) {
-              c.finishedAt = Date.now();
-              saveCouncil(c);
-            }
-          };
-          if (args.cancel) cancelAll();
-          else await waitCouncil(c, args, {}, 30, cancelAll);
+          if (args.cancel) cancelCouncil(c);
+          else c = await waitCouncil(c, clampWait(args.wait_seconds, 30));
           return text(summarizeCouncil(c));
         }
-        const job = jobs.get(id);
+        let job = jobs.get(id);
         if (!job) return text(`Unknown job_id "${id}".`, true);
         if (args.cancel) {
-          if (!jobs.cancel(job) && !isTerminal(job.status)) return text("This job belongs to another running session and cannot be cancelled from here.", true);
-          return text(summarize_(job));
+          const r = jobs.cancel(job);
+          const s = summarize_(job);
+          if (r === "requested") s.note = "Cancellation requested from the session that owns this job; it stops within a few seconds.";
+          return text(s);
         }
-        await jobs.wait(job, clampWait(args.wait_seconds, 30), (j) => ctx.progress?.(`antigravity job ${j.id}: ${j.status}`));
+        job = await jobs.wait(job, clampWait(args.wait_seconds, 30), (j) => ctx.progress?.(`antigravity job ${j.id}: ${j.status}`));
         return text(summarize_(job));
       }
       case "antigravity_jobs": {

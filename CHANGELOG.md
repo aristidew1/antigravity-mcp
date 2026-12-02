@@ -11,6 +11,7 @@
 - **Claude Code plugin marketplace** with a delegation skill.
 - **CI** on Windows, macOS and Linux with Node 20, 22 and 24, using a fake agy for offline end-to-end tests.
 - Default concurrency raised from 2 to 3 agy runs.
+- Hardening after an independent review: exclusive job locks and cancel requests between sessions, results saved before cleanup, canonical paths passed to agy and re-checked at start, UNC and drive-relative paths refused, `git status` with fsmonitor off and git from PATH, owner-only state files, a crash-proof dashboard request handler, atomic and conflict-checked installer writes, safer Codex TOML edits, and spec fixes for MCP Tasks (result after cancel, reply before work starts, stable cursors, related-task metadata on progress).
 
 ## 0.1.0 (2026-12-02)
 

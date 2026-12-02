@@ -33,7 +33,10 @@ function which(cmd) {
 /** Run a CLI that may be a .cmd shim on Windows (those need a shell, so quote every argument). */
 function runCli(bin, args) {
   if (IS_WIN && /\.(cmd|bat)$/i.test(bin)) {
-    const q = (a) => `"${String(a).replace(/"/g, '""')}"`;
+    // cmd.exe expands %VAR% even inside quotes: refuse anything it could rewrite.
+    const unsafe = [bin, ...args].find((a) => /[%"\r\n^&|<>!]/.test(String(a)));
+    if (unsafe) return { status: 1, stdout: "", stderr: `refusing to pass ${unsafe} through cmd.exe; register the server by hand` };
+    const q = (a) => `"${String(a)}"`;
     return spawnSync([q(bin), ...args.map(q)].join(" "), { shell: true, encoding: "utf8", windowsHide: true });
   }
   return spawnSync(bin, args, { encoding: "utf8", windowsHide: true });
@@ -41,46 +44,59 @@ function runCli(bin, args) {
 
 const entry = () => ({ command: process.execPath, args: [CLI] });
 const sameEntry = (a, b) => a && a.command === b.command && JSON.stringify(a.args) === JSON.stringify(b.args);
+const isPlainObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Replace a config file atomically, and only if nobody changed it since we read it. */
+function replaceFile(file, original, content) {
+  const now = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  if (now !== original) throw new Error(`${file} changed while it was being edited; run the command again`);
+  if (original !== null && !fs.existsSync(`${file}.bak`)) fs.writeFileSync(`${file}.bak`, original);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, content);
+  fs.renameSync(tmp, file);
+}
 
 // ---------- JSON clients ({ "mcpServers": { name: { command, args } } }) ----------
 
 function jsonClient(label, file, { detect } = {}) {
+  const read = () => {
+    const original = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+    let data = {};
+    if (original !== null && original.trim()) {
+      try {
+        data = JSON.parse(original);
+      } catch (e) {
+        return { error: `skipped: ${file} is not plain JSON (${e.message}); edit it by hand` };
+      }
+    }
+    if (!isPlainObject(data) || (data.mcpServers !== undefined && !isPlainObject(data.mcpServers)))
+      return { error: `skipped: ${file} has an unexpected layout; edit it by hand` };
+    return { original, data };
+  };
   return {
     label,
     file,
     detect: detect || (() => fs.existsSync(path.dirname(file))),
     install({ dryRun, force }) {
-      let data = {};
-      if (fs.existsSync(file)) {
-        try {
-          data = JSON.parse(fs.readFileSync(file, "utf8") || "{}");
-        } catch (e) {
-          return `skipped: ${file} is not plain JSON (${e.message}); add the entry by hand`;
-        }
-      }
+      const { original, data, error } = read();
+      if (error) return error;
       const want = entry();
       const have = data.mcpServers?.[NAME];
       if (sameEntry(have, want)) return "already installed";
       if (have && !force) return `skipped: a different "${NAME}" entry exists in ${file} (use --force to replace it)`;
       if (dryRun) return `would ${have ? "replace" : "add"} "${NAME}" in ${file}`;
-      if (fs.existsSync(file) && !fs.existsSync(`${file}.bak`)) fs.copyFileSync(file, `${file}.bak`);
       data.mcpServers = { ...data.mcpServers, [NAME]: want };
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
+      replaceFile(file, original, `${JSON.stringify(data, null, 2)}\n`);
       return `${have ? "replaced" : "added"} "${NAME}" in ${file}`;
     },
     uninstall({ dryRun }) {
-      let data;
-      try {
-        data = JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch {
-        return "not installed";
-      }
+      const { original, data, error } = read();
+      if (error) return error;
       if (!data.mcpServers?.[NAME]) return "not installed";
       if (dryRun) return `would remove "${NAME}" from ${file}`;
-      if (!fs.existsSync(`${file}.bak`)) fs.copyFileSync(file, `${file}.bak`);
       delete data.mcpServers[NAME];
-      fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
+      replaceFile(file, original, `${JSON.stringify(data, null, 2)}\n`);
       return `removed "${NAME}" from ${file}`;
     },
   };
@@ -89,7 +105,10 @@ function jsonClient(label, file, { detect } = {}) {
 // ---------- Codex (TOML) ----------
 
 const tomlString = (s) => (s.includes("'") ? JSON.stringify(s) : `'${s}'`);
-const SECTION_RE = new RegExp(`^\\[mcp_servers\\.${NAME}\\]\\s*$`, "m");
+// Our table and its sub-tables, with a bare or quoted key and an optional trailing comment.
+const OUR_HEADER = new RegExp(`^\\s*\\[\\s*mcp_servers\\s*\\.\\s*(${NAME}|"${NAME}"|'${NAME}')\\s*(\\.[^\\]]*)?\\]\\s*(#.*)?$`);
+const ANY_HEADER = /^\s*\[/;
+const hasOurs = (text) => text.split("\n").some((l) => OUR_HEADER.test(l));
 
 function codexClient() {
   const file = path.join(os.homedir(), ".codex", "config.toml");
@@ -98,40 +117,45 @@ function codexClient() {
     return `[mcp_servers.${NAME}]\ncommand = ${tomlString(e.command)}\nargs = [${e.args.map(tomlString).join(", ")}]\n`;
   };
   const strip = (text) => {
-    // Drop the section and its keys, up to the next [section].
-    const lines = text.split(/\r?\n/);
+    // Drop our tables and their keys, up to the next other table. Nothing else changes.
     const out = [];
     let skipping = false;
-    for (const l of lines) {
-      if (SECTION_RE.test(l)) skipping = true;
-      else if (/^\s*\[/.test(l)) skipping = false;
+    for (const l of text.split("\n")) {
+      if (OUR_HEADER.test(l)) skipping = true;
+      else if (ANY_HEADER.test(l)) skipping = false;
       if (!skipping) out.push(l);
     }
-    return out.join("\n").replace(/\n{3,}/g, "\n\n");
+    return out.join("\n");
+  };
+  const read = () => {
+    const original = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+    const text = (original || "").replace(/\r\n/g, "\n");
+    // A line-based edit could misread a [header] inside a multi-line string: leave such files alone.
+    if (/"""|'''/.test(text)) return { error: `skipped: ${file} uses multi-line strings, which this installer does not edit; edit it by hand` };
+    return { original, text };
   };
   return {
     label: "Codex",
     file,
     detect: () => fs.existsSync(path.dirname(file)),
     install({ dryRun, force }) {
-      const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n") : "";
-      if (SECTION_RE.test(text)) {
+      const { original, text, error } = read();
+      if (error) return error;
+      if (hasOurs(text)) {
         if (text.includes(block().trim())) return "already installed";
         if (!force) return `skipped: a different [mcp_servers.${NAME}] exists in ${file} (use --force to replace it)`;
       }
       if (dryRun) return `would add [mcp_servers.${NAME}] to ${file}`;
-      if (text && !fs.existsSync(`${file}.bak`)) fs.copyFileSync(file, `${file}.bak`);
       const base = strip(text).trimEnd();
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `${base ? `${base}\n\n` : ""}${block()}`);
+      replaceFile(file, original, `${base ? `${base}\n\n` : ""}${block()}`);
       return `added [mcp_servers.${NAME}] to ${file}`;
     },
     uninstall({ dryRun }) {
-      const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-      if (!SECTION_RE.test(text)) return "not installed";
+      const { original, text, error } = read();
+      if (error) return error;
+      if (!hasOurs(text)) return "not installed";
       if (dryRun) return `would remove [mcp_servers.${NAME}] from ${file}`;
-      if (!fs.existsSync(`${file}.bak`)) fs.copyFileSync(file, `${file}.bak`);
-      fs.writeFileSync(file, `${strip(text).trimEnd()}\n`);
+      replaceFile(file, original, `${strip(text).trimEnd()}\n`);
       return `removed [mcp_servers.${NAME}] from ${file}`;
     },
   };

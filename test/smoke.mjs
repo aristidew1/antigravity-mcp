@@ -157,6 +157,10 @@ if (IS_WIN) {
     assert(viaJunction.isError && /outside the allowed folders/.test(viaJunction.data), "a junction out of the allowed roots is rejected");
     fs.rmdirSync(junction);
   }
+  const unc = await s.call("antigravity_task", { prompt: "hi", cwd: "\\\\localhost\\c$" });
+  assert(unc.isError && /network paths are not allowed/.test(unc.data), "a network (UNC) path is refused before it is touched", unc.data);
+  const driveRelative = await s.call("antigravity_task", { prompt: "hi", cwd: "\\Windows" });
+  assert(driveRelative.isError && /not an absolute path/.test(driveRelative.data), "a drive-relative path is refused");
 }
 const limited = startServer({ AGY_MCP_MAX_ACCESS: "edit" });
 await limited.init();
@@ -189,6 +193,10 @@ if (!REAL) {
     "resume re-applies model, effort and cwd",
     t2.data,
   );
+
+  fs.writeFileSync(path.join(dir, "dirty.txt"), "old content that is longer\n");
+  const dirty = await s.call("antigravity_task", { prompt: "CREATE dirty.txt", cwd: dir, access: "edit", wait_seconds: 30 });
+  assert(dirty.data.changed_files?.includes("dirty.txt"), "changed_files sees an edit to an already-dirty file", dirty.data.changed_files);
 
   const ro = await s.call("antigravity_task", { prompt: "CREATE nope.txt", cwd: dir, wait_seconds: 30 });
   assert(ro.data.status === "completed" && /mode=plan/.test(ro.data.response) && !fs.existsSync(path.join(dir, "nope.txt")), "read-only is the default (plan mode)");
@@ -242,6 +250,12 @@ if (!REAL) {
   const other = await s.call("antigravity_task", { prompt: "SLEEP 2 shared", cwd: dir, wait_seconds: 0 });
   const seen = await revived.call("antigravity_job", { job_id: other.data.job_id, wait_seconds: 30 });
   assert(seen.data.status === "completed", "another session can follow a job it does not own", seen.data);
+  const owned = await s.call("antigravity_task", { prompt: "SLEEP 60 owned elsewhere", cwd: dir, wait_seconds: 0 });
+  await sleep(500);
+  const remote = await revived.call("antigravity_job", { job_id: owned.data.job_id, cancel: true });
+  assert(/Cancellation requested/.test(remote.data.note || ""), "cancelling another session's job sends it a request", remote.data);
+  const afterRemote = await s.call("antigravity_job", { job_id: owned.data.job_id, wait_seconds: 15 });
+  assert(afterRemote.data.status === "cancelled", "the owning session honours the request", afterRemote.data);
   await revived.close();
 
   section("MCP Tasks");
@@ -267,6 +281,8 @@ if (!REAL) {
   assert(cres.result?.isError, "a cancelled task's result is an error");
   const forbidden = await s.rpc("tools/call", { name: "antigravity_jobs", arguments: {}, task: {} });
   assert(forbidden.error?.code === -32601, "task on a tool without task support is refused (-32601)");
+  const badCursor = await s.rpc("tasks/list", { cursor: Buffer.from("12junk").toString("base64url") });
+  assert(badCursor.error?.code === -32602, "a malformed tasks/list cursor is refused (-32602)");
   const unknownTask = await s.rpc("tasks/get", { taskId: "nope" });
   assert(unknownTask.error?.code === -32602, "unknown taskId is refused (-32602)");
 
@@ -339,6 +355,17 @@ if (!REAL) {
     "uninstall removes only our entries",
     r3.stdout,
   );
+  fs.writeFileSync(files.codex, "[mcp_servers.\"antigravity\"] # mine\ncommand = 'x'\n\n[mcp_servers.antigravity.env]\nA = '1'\n");
+  const r4 = inst("install", "--client", "codex");
+  assert(/different/.test(r4.stdout) && !fs.readFileSync(files.codex, "utf8").includes(CLI), "a quoted, commented Codex entry is detected and kept", r4.stdout);
+  const r5 = inst("uninstall", "--client", "codex");
+  assert(/removed/.test(r5.stdout) && !/antigravity/.test(fs.readFileSync(files.codex, "utf8")), "uninstall also removes Codex sub-tables", fs.readFileSync(files.codex, "utf8"));
+  fs.writeFileSync(files.codex, "notes = '''\n[mcp_servers.antigravity]\n'''\n");
+  const r6 = inst("install", "--client", "codex");
+  assert(/multi-line strings/.test(r6.stdout) && fs.readFileSync(files.codex, "utf8") === "notes = '''\n[mcp_servers.antigravity]\n'''\n", "a Codex config with multi-line strings is left alone", r6.stdout);
+  fs.writeFileSync(files.cursor, JSON.stringify({ mcpServers: ["not", "an", "object"] }));
+  const r7 = inst("install", "--client", "cursor");
+  assert(/unexpected layout/.test(r7.stdout), "a Cursor config with an odd layout is left alone", r7.stdout);
   fs.rmSync(home, { recursive: true, force: true });
 }
 

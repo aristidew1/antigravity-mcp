@@ -43,6 +43,7 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
     if (message !== undefined) t.statusMessage = message;
     t.lastUpdatedAt = new Date().toISOString();
     send({ jsonrpc: "2.0", method: "notifications/tasks/status", params: view(t) });
+    if (TERMINAL.has(status)) t.settle?.();
   }
 
   function getTask(params) {
@@ -64,9 +65,14 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
       cancel: null,
       result: null,
     };
+    // Settles when the task reaches a terminal status, whether the tool finished or it was cancelled.
+    t.final = new Promise((r) => {
+      t.settle = r;
+    });
     tasks.set(t.taskId, t);
     const taskCtx = {
       ...ctx,
+      progress: ctx.progress && ((msg) => !TERMINAL.has(t.status) && ctx.progress(msg, t.taskId)),
       asTask: true,
       onCancel: (fn) => {
         t.cancel = fn;
@@ -77,7 +83,8 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
         t.lastUpdatedAt = new Date().toISOString();
       },
     };
-    t.promise = Promise.resolve()
+    // Start the work only after CreateTaskResult has been written.
+    t.promise = new Promise((r) => setImmediate(r))
       .then(() => callTool(toolName, args, taskCtx))
       .catch((e) => ({ content: [{ type: "text", text: `Error: ${e.message}` }], isError: true }))
       .then((result) => {
@@ -85,6 +92,7 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
         const firstText = result?.content?.find((c) => c.type === "text")?.text || "";
         if (result?.isError) setStatus(t, "failed", firstText.slice(0, 500));
         else setStatus(t, "completed", `${toolName} finished.`);
+        t.settle();
         return result;
       });
     return t;
@@ -125,11 +133,16 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
           progress:
             token === undefined
               ? undefined
-              : (msg) =>
+              : (msg, taskId) =>
                   send({
                     jsonrpc: "2.0",
                     method: "notifications/progress",
-                    params: { progressToken: token, progress: ++n, message: msg },
+                    params: {
+                      progressToken: token,
+                      progress: ++n,
+                      message: msg,
+                      ...(taskId ? { _meta: { [RELATED]: { taskId } } } : {}),
+                    },
                   }),
         };
         const support = tool?.execution?.taskSupport || "forbidden";
@@ -155,19 +168,26 @@ export function startMcpServer({ name, version, instructions, tools, callTool, o
         return view(getTask(params));
       case "tasks/result": {
         const t = getTask(params);
-        const result = await t.promise;
-        const out = t.status === "cancelled" ? { content: [{ type: "text", text: "The task was cancelled." }], isError: true } : result;
+        await t.final;
+        const out = t.status === "cancelled" ? { content: [{ type: "text", text: "The task was cancelled." }], isError: true } : t.result;
         return { ...out, _meta: { ...(out._meta || {}), [RELATED]: { taskId: t.taskId } } };
       }
       case "tasks/list": {
-        const all = [...tasks.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-        let start = 0;
+        const key = (t) => `${t.createdAt}|${t.taskId}`;
+        const all = [...tasks.values()].sort((a, b) => key(a).localeCompare(key(b)));
+        let rest = all;
         if (params?.cursor !== undefined) {
-          start = Number.parseInt(Buffer.from(String(params.cursor), "base64url").toString(), 10);
-          if (!Number.isInteger(start) || start < 0 || start > all.length) throw new RpcError(-32602, "Invalid cursor");
+          let after;
+          try {
+            after = JSON.parse(Buffer.from(String(params.cursor), "base64url").toString("utf8"));
+          } catch {
+            throw new RpcError(-32602, "Invalid cursor");
+          }
+          if (typeof after !== "string" || !/^\d{4}-\d\d-\d\dT[^|]+\|[0-9a-f-]{36}$/.test(after)) throw new RpcError(-32602, "Invalid cursor");
+          rest = all.filter((t) => key(t) > after); // tasks that expired since do not shift the page
         }
-        const page = all.slice(start, start + TASK_PAGE);
-        const next = start + TASK_PAGE < all.length ? Buffer.from(String(start + TASK_PAGE)).toString("base64url") : undefined;
+        const page = rest.slice(0, TASK_PAGE);
+        const next = rest.length > TASK_PAGE ? Buffer.from(JSON.stringify(key(page.at(-1)))).toString("base64url") : undefined;
         return { tasks: page.map(view), ...(next ? { nextCursor: next } : {}) };
       }
       case "tasks/cancel": {

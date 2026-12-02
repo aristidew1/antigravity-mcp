@@ -74,23 +74,34 @@ export function canonical(p) {
 
 const norm = (p) => (IS_WIN ? p.toLowerCase() : p);
 
-/** null when `p` is inside an allowed root, otherwise the reason it is refused. */
+const isUnc = (p) => /^[\\/]{2}/.test(p);
+
+/**
+ * Resolve `p` and check it is a folder inside an allowed root.
+ * → { path } (the canonical path, which is what agy must be given) | { error }
+ */
 export function checkAllowed(p, cfg) {
-  if (!path.isAbsolute(p)) return `not an absolute path: ${p}`;
+  p = String(p ?? "");
+  // On Windows "\foo" and "C:foo" depend on the current drive or folder: refuse them.
+  if (IS_WIN ? !/^([a-zA-Z]:[\\/]|[\\/]{2})/.test(p) : !path.isAbsolute(p)) return { error: `not an absolute path: ${p}` };
+  // Touching an unapproved network share would already connect (and may authenticate) to it.
+  if (isUnc(p) && cfg.allowedRoots && !cfg.allowedRoots.some(isUnc)) return { error: `network paths are not allowed: ${p}` };
+  if (/^[\\/]{2}[?.][\\/]/.test(p)) return { error: `device paths are not allowed: ${p}` };
   const real = canonical(p);
-  if (!real) return `does not exist: ${p}`;
-  if (!fs.statSync(real).isDirectory()) return `not a folder: ${p}`;
-  if (!cfg.allowedRoots) return null;
+  if (!real) return { error: `does not exist: ${p}` };
+  if (!fs.statSync(real).isDirectory()) return { error: `not a folder: ${p}` };
+  if (!cfg.allowedRoots) return { path: real };
   const inside = cfg.allowedRoots.some((root) => {
     const r = norm(root.endsWith(path.sep) ? root.slice(0, -1) : root);
     const x = norm(real);
     return x === r || x.startsWith(r + path.sep);
   });
-  if (inside) return null;
-  return (
-    `${p} is outside the allowed folders (${cfg.allowedRoots.join(", ")}). ` +
-    `Add its parent to "allowed_roots" in ${cfg.configFile}, or to AGY_MCP_ALLOWED_ROOTS in the MCP server env.`
-  );
+  if (inside) return { path: real };
+  return {
+    error:
+      `${p} is outside the allowed folders (${cfg.allowedRoots.join(", ")}). ` +
+      `Add its parent to "allowed_roots" in ${cfg.configFile}, or to AGY_MCP_ALLOWED_ROOTS in the MCP server env.`,
+  };
 }
 
 export const accessAllowed = (access, cfg) => ACCESS_LEVELS.indexOf(access) <= ACCESS_LEVELS.indexOf(cfg.maxAccess);

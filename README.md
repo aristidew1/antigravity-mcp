@@ -28,7 +28,7 @@
 - **Quota-aware**: shows the remaining quota per pool. A quota error suggests the other pool, and the council skips pools that have no quota left.
 - **Local dashboard**: a page that shows jobs from every session, live agy logs and the quota. It is read-only, local only, protected by a token, and served with a strict CSP.
 - **One-command install**: a Claude Code plugin marketplace, plus `install`, which registers the server with every MCP client it finds on the machine.
-- **Zero dependencies**: plain Node.js 20+, no SDK, no build step. CI runs the tests on Windows, macOS and Linux with Node 20, 22 and 24. The 69 tests run offline against a fake agy.
+- **Zero dependencies**: plain Node.js 20+, no SDK, no build step. CI runs the tests on Windows, macOS and Linux with Node 20, 22 and 24. The 79 tests run offline against a fake agy.
 
 ## Quick start
 
@@ -149,8 +149,10 @@ Settings come from the MCP server's `env` block first, then from `config.json` i
 
 - **Prompt passing**: the prompt goes in as `--print=<prompt>` in an argv array, with no shell and stdin closed. A prompt starting with `-` is never taken for a flag, and cmd.exe never expands anything.
 - **Long prompts**: prompts over 20,000 characters are written to a private temp file that agy is asked to read, because Windows caps a command line at 32,767 characters.
-- **Persistence**: each job is saved to `jobs/<id>.json` in the state folder. agy is started detached, and its stdout, stderr and log go to files in a private run folder. A server that starts later adopts the unfinished jobs whose server is gone: it waits for agy to exit, then reads the result from those files. A job owned by another live session is followed through its file instead.
+- **Persistence**: each job is saved to `jobs/<id>.json` in the state folder. agy is started detached, and its stdout, stderr and log go to files in a private run folder. A server that starts later adopts the unfinished jobs whose server is gone: it waits for agy to exit, then reads the result from those files. Ownership is an exclusive lock file per job, so two sessions never finish the same job. Another session can follow a job through its file, cancel it through a request file, and take it over if its owner dies.
 - **Resume**: `agy --conversation <id>` silently falls back to the default model unless `--model` is passed again. The server stores cwd, model, effort and extra dirs for each `conversation_id` and passes them again.
+- **Changed files**: `git status` runs before and after each run, with the repo's fsmonitor hook disabled and git taken from `PATH`, never from the workspace. Files that were already dirty are fingerprinted, so editing them again still shows up.
+- **Paths**: `cwd` and `add_dirs` are resolved to their real path, checked against the allowed folders, passed to agy in that resolved form, and checked again when a queued job starts. Network (UNC) and drive-relative paths are refused unless a UNC root is allowed.
 - **Backend check**: each run writes an agy log (`--log-file`). The server reads the backend label from that log and flags `misrouted` when it differs from the requested model.
 - **MCP Tasks**: the server declares `tasks.requests.tools.call`, and the long tools declare `execution.taskSupport: "optional"`. A task-augmented `tools/call` returns a `CreateTaskResult` right away. `tasks/result` blocks until the run ends, and `tasks/cancel` kills agy.
 - **Timeouts**: the server passes `--print-timeout` to agy and kills the process tree 90 s after that if agy has not stopped.
@@ -184,7 +186,7 @@ No. This wraps the Antigravity CLI (`agy`), not `gemini`. It can still register 
 ## Test
 
 ```bash
-node test/smoke.mjs                                # 69 offline end-to-end tests against test/fake-agy.mjs (what CI runs)
+node test/smoke.mjs                                # 79 offline end-to-end tests against test/fake-agy.mjs (what CI runs)
 node test/smoke.mjs --real                         # protocol and models against your real agy, spends no quota
 node test/smoke.mjs --task claude-sonnet-5-5-low   # adds real runs: edit, resume, MCP task, jobs
 ```

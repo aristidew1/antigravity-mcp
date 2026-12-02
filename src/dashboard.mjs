@@ -7,6 +7,11 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { parseUsage, runAgy } from "./agy.mjs";
+import { isRunDir } from "./jobs.mjs";
+
+/** Only files inside a run folder this server creates are ever read. */
+const safeRunFile = (file, runDir) =>
+  isRunDir(runDir) && typeof file === "string" && path.dirname(path.resolve(file)) === path.resolve(runDir) ? file : null;
 
 const tailFile = (file, bytes = 6000) => {
   try {
@@ -28,6 +33,7 @@ function readDir(dir) {
       .filter((f) => f.endsWith(".json"))
       .map((f) => {
         try {
+          if (!fs.lstatSync(path.join(dir, f)).isFile()) return null; // no symlinks
           return JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
         } catch {
           return null;
@@ -74,18 +80,24 @@ export async function startDashboard({ stateDir, getBin, port = 0, host = "127.0
     return quota.data;
   }
 
-  const server = http.createServer(async (req, res) => {
-    const addr = server.address();
-    const allowedHosts = [`127.0.0.1:${addr.port}`, `localhost:${addr.port}`];
-    const url = new URL(req.url, `http://${allowedHosts[0]}`);
-    const given = Buffer.from(url.searchParams.get("token") || "");
-    const want = Buffer.from(token);
+  const server = http.createServer((req, res) => handle(req, res).catch(() => res.headersSent || (res.writeHead(500), res.end())));
+  async function handle(req, res) {
     const deny = (code, msg) => {
       res.writeHead(code, { "content-type": "text/plain; charset=utf-8" });
       res.end(msg);
     };
+    const addr = server.address();
+    const allowedHosts = [`127.0.0.1:${addr.port}`, `localhost:${addr.port}`];
     if (req.method !== "GET") return deny(405, "read-only");
     if (!allowedHosts.includes(req.headers.host)) return deny(403, "bad host");
+    let url;
+    try {
+      url = new URL(req.url, `http://${allowedHosts[0]}`);
+    } catch {
+      return deny(400, "bad request");
+    }
+    const given = Buffer.from(url.searchParams.get("token") || "");
+    const want = Buffer.from(token);
     if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) return deny(401, "missing or wrong token");
 
     const json = (data) => {
@@ -115,18 +127,22 @@ export async function startDashboard({ stateDir, getBin, port = 0, host = "127.0
       if (m) {
         let job;
         try {
-          job = JSON.parse(fs.readFileSync(path.join(jobsDir, `${m[1]}.json`), "utf8"));
+          const file = path.join(jobsDir, `${m[1]}.json`);
+          if (!fs.lstatSync(file).isFile()) throw new Error("not a file");
+          job = JSON.parse(fs.readFileSync(file, "utf8"));
         } catch {
           return deny(404, "no such job");
         }
-        const live = job.status === "running" ? { log: tailFile(job.logFile), stderr: tailFile(job.errFile, 3000) } : null;
+        const log = safeRunFile(job.logFile, job.runDir);
+        const err = safeRunFile(job.errFile, job.runDir);
+        const live = job.status === "running" ? { log: log ? tailFile(log) : "", stderr: err ? tailFile(err, 3000) : "" } : null;
         return json({ job: { ...job, gitBefore: undefined }, live });
       }
       return deny(404, "not found");
-    } catch (e) {
-      return deny(500, e.message);
+    } catch {
+      return deny(500, "internal error");
     }
-  });
+  }
 
   await new Promise((resolve, reject) => {
     server.once("error", reject);
