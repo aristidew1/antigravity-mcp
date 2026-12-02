@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" role="img" aria-label="claude-antigravity-mcp: an MCP server for the Google Antigravity CLI (agy)">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#161b33"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d97757"/>
+      <stop offset="1" stop-color="#4c8bf5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" rx="24" fill="url(#bg)"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+    <text x="80" y="128" font-size="58" font-weight="700" fill="#f0f6fc">claude-antigravity-mcp</text>
+    <rect x="80" y="152" width="560" height="5" rx="2.5" fill="url(#accent)"/>
+    <text x="80" y="206" font-size="26" fill="#9da7b3">MCP server for the Antigravity CLI (agy)</text>
+    <text x="80" y="246" font-size="22" fill="#6e7781">Claude Code · Codex · Cursor  →  agy  →  Gemini 4 · Claude · GPT</text>
+  </g>
+  <g transform="translate(980 150)" fill="none" stroke-width="6" stroke-linecap="round">
+    <circle r="78" stroke="#30363d"/>
+    <path d="M -55 40 L 0 -60 L 55 40" stroke="url(#accent)"/>
+    <path d="M -28 0 L 28 0" stroke="#4c8bf5"/>
+    <circle cx="0" cy="-60" r="9" fill="#d97757" stroke="none"/>
+  </g>
+</svg>

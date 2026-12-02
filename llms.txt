@@ -1,0 +1,27 @@
+# claude-antigravity-mcp
+
+> MCP server for the Google Antigravity CLI (`agy`). It lets Claude Code, Claude Desktop, OpenAI Codex, Cursor or any MCP client delegate tasks to Antigravity models (Gemini 4, Claude, GPT) through the user's own Antigravity account, with no API key. Plain Node.js 20+, zero dependencies, stdio transport, Windows-first, also macOS and Linux. Tested with agy 1.5.22. MIT license. Unofficial.
+
+Install: install `agy` and sign in once, `git clone https://github.com/aristidew1/claude-antigravity-mcp`, run `node src/cli.mjs --check`, then register `node <abs path>/src/cli.mjs` as an MCP server (Claude Code: `claude mcp add -s user antigravity -- node <abs path>/src/cli.mjs`).
+
+Tools:
+- `antigravity_task(prompt, cwd, model?, effort?, access?, sandbox?, conversation_id?, add_dirs?, timeout_seconds?, wait_seconds?)`: runs `agy --print`. Returns response, conversation_id, served_by, changed_files, denied_actions, usage, or a job_id if still running.
+- `antigravity_job(job_id, wait_seconds?, cancel?)`: wait for or cancel a background job.
+- `antigravity_jobs()`: list recent jobs.
+- `antigravity_models()`: live model list and remaining quota per pool (Gemini vs Claude/GPT, 5-hour and weekly).
+
+Access levels: `read-only` (default, `agy --mode plan`, no changes), `edit` (`--mode accept-edits`, file edits, shell denied), `full` (`--dangerously-skip-permissions`, sandboxed unless `sandbox: false`).
+
+## Docs
+
+- [README](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/README.md): install, client configs (Claude Code, Claude Desktop, Cursor, Codex), tools, access levels, FAQ
+- [AGENTS.md](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/AGENTS.md): code layout and rules for agents working on this repo
+
+## Source
+
+- [src/cli.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/cli.mjs): entry point, `--check`, `--version`
+- [src/tools.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/tools.mjs): tool schemas and agy argument building
+- [src/jobs.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/jobs.mjs): job queue, process spawning, conversation store
+- [src/agy.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/agy.mjs): agy discovery and output parsing
+- [src/mcp.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/src/mcp.mjs): minimal stdio JSON-RPC MCP server
+- [test/smoke.mjs](https://github.com/aristidew1/claude-antigravity-mcp/blob/main/test/smoke.mjs): tests
