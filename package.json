@@ -1,0 +1,33 @@
+{
+  "name": "claude-antigravity-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets Claude delegate work to Google Antigravity through the official Antigravity CLI (agy). Zero dependencies, Windows-first.",
+  "type": "module",
+  "bin": {
+    "claude-antigravity-mcp": "src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "check": "node src/cli.mjs --check",
+    "test": "node test/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "author": "aristidew1",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aristidew1/claude-antigravity-mcp.git"
+  },
+  "homepage": "https://github.com/aristidew1/claude-antigravity-mcp#readme",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "claude-code",
+    "antigravity",
+    "agy",
+    "gemini"
+  ]
+}
