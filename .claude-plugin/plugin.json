@@ -1,0 +1,16 @@
+{
+  "name": "antigravity-mcp",
+  "version": "0.2.0",
+  "description": "Delegate tasks, reviews and multi-model councils to Google Antigravity (Gemini 4, Claude, GPT) through the official agy CLI. Zero dependencies.",
+  "author": { "name": "aristidew1" },
+  "homepage": "https://github.com/aristidew1/claude-antigravity-mcp",
+  "repository": "https://github.com/aristidew1/claude-antigravity-mcp",
+  "license": "MIT",
+  "keywords": ["antigravity", "agy", "gemini", "mcp", "delegation", "code-review"],
+  "mcpServers": {
+    "antigravity": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/cli.mjs"]
+    }
+  }
+}

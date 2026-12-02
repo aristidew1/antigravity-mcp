@@ -1,13 +1,14 @@
 // Tool definitions and handlers.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseModels, parseUsage, runAgySync, verifyBackend } from "./agy.mjs";
-import { makeRunDir } from "./jobs.mjs";
+import { ACCESS_LEVELS, accessAllowed, checkAllowed } from "./config.mjs";
+import { isTerminal, makeRunDir } from "./jobs.mjs";
 
 const MAX_INLINE_PROMPT = 20_000; // Windows command lines cap at 32k chars
 const CATALOGUE_TTL_MS = 10 * 60_000;
-const poolOf = (model) => (/^gemini/i.test(model || "") ? "Gemini Models" : "Claude and GPT models");
 const ACCESS = {
   "read-only": ["--mode", "plan"],
   edit: ["--mode", "accept-edits"],
@@ -15,6 +16,32 @@ const ACCESS = {
   full: ["--dangerously-skip-permissions"],
 };
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const POOLS = ["Gemini Models", "Claude and GPT models"];
+export const poolOf = (model) => (/^gemini/i.test(model || "") ? POOLS[0] : POOLS[1]);
+// Council defaults, strongest first; anything else in the live catalogue is the fallback.
+const COUNCIL_PREFERENCE = [
+  "gemini-4-neon-high",
+  "gemini-pro-orchestrator",
+  "gemini-4-carbon-high",
+  "claude-opus-5-5-high",
+  "claude-opus-5-5-medium",
+  "claude-sonnet-5-5-high",
+];
+const asTask = { taskSupport: "optional" };
+
+const runOptions = {
+  cwd: {
+    type: "string",
+    description: "Absolute path of the workspace folder. Must be inside the allowed folders.",
+  },
+  effort: { type: "string", enum: EFFORTS, description: "Reasoning effort. Omit for the model default." },
+  add_dirs: { type: "array", items: { type: "string" }, description: "Extra folders agy may read (also checked against the allowed folders)." },
+  timeout_seconds: { type: "number", description: "Hard limit per agy run (agy --print-timeout). Default 1800." },
+  wait_seconds: {
+    type: "number",
+    description: "Seconds to wait before returning a job_id (0-240, default 50). Ignored when the client runs the call as an MCP task.",
+  },
+};
 
 export const toolDefinitions = [
   {
@@ -23,67 +50,91 @@ export const toolDefinitions = [
       "Delegate a task to Google Antigravity, running the official Antigravity CLI (`agy --print`) on this computer " +
       "with the user's own Antigravity account. Good for a second opinion or review, a well-scoped implementation, or " +
       "parallel work. Write a self-contained prompt: goal, relevant files, constraints, what to report back. " +
-      "Returns the agent's final response plus a conversation_id that continues the same conversation. " +
-      "Runs longer than wait_seconds return a job_id — poll it with antigravity_job.",
+      "Returns the agent's final response, the files it changed, and a conversation_id that continues the same " +
+      "conversation. Runs longer than wait_seconds return a job_id: poll it with antigravity_job.",
     inputSchema: {
       type: "object",
       properties: {
         prompt: { type: "string", description: "Complete instructions for the Antigravity agent." },
-        cwd: {
-          type: "string",
-          description:
-            "Absolute path of the workspace folder. Required for a new conversation; when resuming, defaults to the folder it ran in.",
-        },
+        ...runOptions,
+        cwd: { ...runOptions.cwd, description: `${runOptions.cwd.description} Required for a new conversation; when resuming, defaults to the folder it ran in.` },
         model: {
           type: "string",
           description:
             "Model slug from antigravity_models (e.g. gemini-4-neon-high, claude-sonnet-5-5-medium). Omit for agy's default; " +
             "when resuming, defaults to the model the conversation used.",
         },
-        effort: { type: "string", enum: EFFORTS, description: "Reasoning effort. Omit for the model default." },
         access: {
           type: "string",
-          enum: Object.keys(ACCESS),
+          enum: ACCESS_LEVELS,
           description:
             "read-only: plan mode, no changes (default). edit: may edit files, shell commands are denied. " +
             "full: every tool auto-approved, including shell commands (use only when the user agreed).",
         },
-        sandbox: {
-          type: "boolean",
-          description: "With access full: run with agy's terminal restrictions (--sandbox). Default true.",
-        },
-        add_dirs: { type: "array", items: { type: "string" }, description: "Extra folders to add to the workspace." },
+        sandbox: { type: "boolean", description: "With access full: run with agy's terminal restrictions (--sandbox). Default true." },
         conversation_id: { type: "string", description: "Continue an earlier Antigravity conversation." },
-        timeout_seconds: {
-          type: "number",
-          description: "Hard limit for the run (agy --print-timeout). Default 1800.",
-        },
-        wait_seconds: { type: "number", description: "Seconds to wait before returning a job_id (0-240, default 50)." },
       },
       required: ["prompt"],
     },
+    execution: asTask,
   },
   {
-    name: "antigravity_job",
-    description: "Check on (and optionally wait for, or cancel) a job started by antigravity_task.",
+    name: "antigravity_council",
+    description:
+      "Ask several models the same question through Antigravity, in parallel and read-only (e.g. Gemini 4 and Claude, " +
+      "which come from different providers and quota pools), then have a judge model compare the answers, check them " +
+      "against the files and write one consolidated answer. Use it for reviews, architecture or debugging questions " +
+      "where independent opinions are worth the extra quota. Omit models to get one strong model from each pool that " +
+      "still has quota.",
     inputSchema: {
       type: "object",
       properties: {
-        job_id: { type: "string" },
+        prompt: { type: "string", description: "The question or review request, self-contained." },
+        ...runOptions,
+        models: {
+          type: "array",
+          items: { type: "string" },
+          description: "2-5 model slugs from antigravity_models. Default: the strongest available model of each quota pool.",
+        },
+        judge_model: {
+          type: "string",
+          description: 'Model that writes the consolidated answer. Default: the first council model. "none" skips it.',
+        },
+      },
+      required: ["prompt", "cwd"],
+    },
+    execution: asTask,
+  },
+  {
+    name: "antigravity_job",
+    description:
+      "Check on (and optionally wait for, or cancel) a job started by antigravity_task or antigravity_council. Jobs are " +
+      "saved on disk, so this works after a server restart and from another session.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        job_id: { type: "string", description: "A job_id or council_id." },
         wait_seconds: { type: "number", description: "Wait up to this long for it to finish (0-240, default 30)." },
-        cancel: { type: "boolean", description: "Stop the job." },
+        cancel: { type: "boolean", description: "Stop the job (for a council: every run in it)." },
       },
       required: ["job_id"],
     },
   },
   {
     name: "antigravity_jobs",
-    description: "List recent jobs started by this server.",
-    inputSchema: { type: "object", properties: {} },
+    description: "List recent jobs, including those started by earlier or parallel sessions.",
+    inputSchema: { type: "object", properties: { limit: { type: "number", description: "Default 20." } } },
   },
   {
     name: "antigravity_models",
-    description: "List the models available to the user's Antigravity account, with the remaining quota per model group.",
+    description: "List the models available to the user's Antigravity account, with the remaining quota per model pool.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "antigravity_dashboard",
+    description:
+      "Start the local read-only dashboard (jobs from every session, live agy logs, quota) and return its URL. " +
+      "Give the URL to the user; do not open it yourself.",
     inputSchema: { type: "object", properties: {} },
   },
 ];
@@ -93,10 +144,11 @@ const text = (obj, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 const clampWait = (v, d) => Math.min(240, Math.max(0, Number.isFinite(v) ? v : d));
+const preview = (s, n = 120) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 function summarize(job, catalogue) {
   const r = job.result || {};
-  const finished = Boolean(job.finishedAt);
+  const finished = isTerminal(job.status);
   const out = {
     job_id: job.id,
     status: job.status,
@@ -108,6 +160,7 @@ function summarize(job, catalogue) {
   };
   if (!finished) {
     out.next = `Still ${job.status}. Call antigravity_job with job_id "${job.id}" to wait for it.`;
+    if (job.foreign) out.note = "Another running session owns this job; this view follows its saved state.";
     return out;
   }
   out.response = r.response ?? "";
@@ -132,19 +185,38 @@ function summarize(job, catalogue) {
   }
   out.changed_files = job.changedFiles ?? "unknown (cwd is not a git repository)";
   if (r.usage) out.usage = r.usage;
-  if (job.notices.length) out.notices = job.notices;
-  if (job.errors.length) out.errors = job.errors;
-  if (job.status === "failed" && !out.error) out.stderr_tail = job.stderr.slice(-2000) || `exit code ${job.exitCode}`;
+  if (job.notices?.length) out.notices = job.notices;
+  if (job.errors?.length) out.errors = job.errors;
+  if (job.status === "failed" && !out.error) out.stderr_tail = job.stderrTail || `exit code ${job.exitCode}`;
   if (out.conversation_id) out.next = "Pass conversation_id to antigravity_task to continue this conversation.";
   return out;
 }
 
-export function createToolHandler({ jobs, sessions, getBin }) {
+export function pickCouncilModels(catalogue, quota) {
+  const spent = new Set((quota || []).filter((q) => q.remaining === "0%").map((q) => q.group));
+  const usable = catalogue.filter((m) => !spent.has(poolOf(m.model)));
+  const rank = (m) => {
+    const i = COUNCIL_PREFERENCE.indexOf(m.model);
+    return i < 0 ? COUNCIL_PREFERENCE.length : i;
+  };
+  const picks = [];
+  for (const pool of POOLS) {
+    const best = usable.filter((m) => poolOf(m.model) === pool).sort((a, b) => rank(a) - rank(b))[0];
+    if (best) picks.push(best.model);
+  }
+  for (const m of [...usable].sort((a, b) => rank(a) - rank(b))) {
+    if (picks.length >= 2) break;
+    if (!picks.includes(m.model)) picks.push(m.model);
+  }
+  return picks;
+}
+
+export function createToolHandler({ jobs, sessions, getBin, config }) {
   let catalogue = null;
   let catalogueAt = 0;
   /** Live `agy models`, cached; null when agy cannot list them (validation is then skipped). */
-  function getCatalogue() {
-    if (catalogue && Date.now() - catalogueAt < CATALOGUE_TTL_MS) return catalogue;
+  function getCatalogue(fresh = false) {
+    if (!fresh && catalogue && Date.now() - catalogueAt < CATALOGUE_TTL_MS) return catalogue;
     try {
       const list = parseModels(runAgySync(getBin(), ["models"], 90_000).stdout);
       if (list.length) {
@@ -164,59 +236,40 @@ export function createToolHandler({ jobs, sessions, getBin }) {
     }
   };
   const summarize_ = (job) => summarize(job, catalogue);
+  const councils = new Map();
+  const councilFile = (id) => path.join(config.stateDir, "councils", `${id}.json`);
+  let dashboard = null;
 
-  return async function callTool(name, args, ctx) {
-    switch (name) {
-      case "antigravity_task":
-        return startTask(args, ctx);
-      case "antigravity_job": {
-        const job = jobs.get(args.job_id);
-        if (!job) return text(`Unknown job_id "${args.job_id}" (jobs do not survive a server restart).`, true);
-        if (args.cancel) {
-          jobs.cancel(job);
-          return text(summarize_(job));
-        }
-        await jobs.wait(job, clampWait(args.wait_seconds, 30), ctx.progress);
-        return text(summarize_(job));
-      }
-      case "antigravity_jobs":
-        return text(
-          jobs.list().map((j) => ({
-            job_id: j.id,
-            status: j.status,
-            conversation_id: j.result?.conversation_id || j.meta.conversationId || null,
-            model: j.meta.model || "agy default",
-            access: j.meta.access,
-            cwd: j.cwd,
-            prompt: j.meta.promptPreview,
-          })),
-        );
-      case "antigravity_models": {
-        catalogueAt = 0; // force a fresh list
-        const models = getCatalogue();
-        if (!models) return text("agy could not list its models (is it installed and signed in?).", true);
-        return text({ models, quota: quotaNow() });
-      }
-      default:
-        return text(`Unknown tool: ${name}`, true);
-    }
+  // Runs after every job, including jobs adopted after a restart.
+  jobs.onFinish = (job) => {
+    const id = job.result?.conversation_id;
+    if (id) sessions.set(id, { cwd: job.cwd, model: job.meta.model, effort: job.meta.effort, addDirs: job.meta.addDirs || [] });
+    if (job.agyError?.status === "RESOURCE_EXHAUSTED") job.quota = quotaNow();
   };
 
-  async function startTask(args, ctx) {
+  /** Validate a run and build agy's argv. → { error } | { spec } */
+  function prepareTask(args) {
     const prompt = String(args.prompt || "").trim();
-    if (!prompt) return text("prompt is required.", true);
+    if (!prompt) return { error: "prompt is required." };
     const prev = args.conversation_id ? sessions.get(args.conversation_id) || {} : {};
 
     const cwd = args.cwd || prev.cwd;
-    if (!cwd) return text("cwd is required for a new conversation (absolute path).", true);
-    if (!path.isAbsolute(cwd) || !fs.existsSync(cwd)) return text(`cwd does not exist or is not absolute: ${cwd}`, true);
+    if (!cwd) return { error: "cwd is required for a new conversation (absolute path)." };
+    const cwdProblem = checkAllowed(cwd, config);
+    if (cwdProblem) return { error: `cwd ${cwdProblem}` };
 
     const model = args.model || prev.model;
     const effort = args.effort || prev.effort;
     const access = args.access || "read-only";
-    if (!ACCESS[access]) return text(`access must be one of ${Object.keys(ACCESS).join(", ")}.`, true);
-    if (effort && !EFFORTS.includes(effort)) return text(`effort must be one of ${EFFORTS.join(", ")}.`, true);
+    if (!ACCESS[access]) return { error: `access must be one of ${ACCESS_LEVELS.join(", ")}.` };
+    if (!accessAllowed(access, config))
+      return { error: `access "${access}" is above this server's limit ("${config.maxAccess}", set by AGY_MCP_MAX_ACCESS or max_access in ${config.configFile}).` };
+    if (effort && !EFFORTS.includes(effort)) return { error: `effort must be one of ${EFFORTS.join(", ")}.` };
     const addDirs = [...new Set([...(prev.addDirs || []), ...(args.add_dirs || [])])];
+    for (const d of addDirs) {
+      const p = checkAllowed(d, config);
+      if (p) return { error: `add_dirs: ${p}` };
+    }
     const timeout = Number.isFinite(args.timeout_seconds) && args.timeout_seconds > 0 ? args.timeout_seconds : 1800;
 
     const flags = ["--output-format", "json", "--print-timeout", `${Math.round(timeout)}s`, ...ACCESS[access]];
@@ -229,7 +282,7 @@ export function createToolHandler({ jobs, sessions, getBin }) {
     getBin(); // fail the call itself if agy is missing
     const known = getCatalogue();
     if (model && known && !known.some((m) => m.model === model))
-      return text(`Unknown model "${model}". Available: ${known.map((m) => m.model).join(", ")}`, true);
+      return { error: `Unknown model "${model}". Available: ${known.map((m) => m.model).join(", ")}` };
 
     const runDir = makeRunDir();
     const logFile = path.join(runDir, "agy.log");
@@ -242,29 +295,280 @@ export function createToolHandler({ jobs, sessions, getBin }) {
       printArg = `Your complete instructions are in this file. Read all of it first, then follow it exactly: ${file}`;
     }
     // `--print=<prompt>` keeps agy from reading a prompt that starts with "-" as a flag.
-    const argv = [`--print=${printArg}`, ...flags];
-
-    const job = jobs.submit({
-      args: argv,
-      cwd,
-      runDir,
-      logFile,
-      hardTimeoutMs: (timeout + 90) * 1000,
-      meta: {
-        model,
-        effort,
-        access,
-        conversationId: args.conversation_id || null,
-        promptPreview: prompt.length > 120 ? `${prompt.slice(0, 120)}…` : prompt,
+    return {
+      spec: {
+        args: [`--print=${printArg}`, ...flags],
+        cwd,
+        runDir,
+        logFile,
+        hardTimeoutMs: (timeout + 90) * 1000,
+        meta: {
+          model,
+          effort,
+          access,
+          addDirs,
+          conversationId: args.conversation_id || null,
+          councilId: args.councilId || null,
+          role: args.role || null,
+          promptPreview: preview(prompt),
+        },
       },
-      onFinish: (j) => {
-        const id = j.result?.conversation_id;
-        if (id) sessions.set(id, { cwd, model, effort, addDirs });
-        if (j.agyError?.status === "RESOURCE_EXHAUSTED") j.quota = quotaNow();
-      },
-    });
-    await jobs.wait(job, clampWait(args.wait_seconds, 50), ctx.progress);
-    const s = summarize_(job);
-    return text(s, job.status === "failed" && !s.response);
+    };
   }
+
+  /** Wait the way the caller asked: until done for an MCP task, else up to wait_seconds. */
+  async function waitFor(job, args, ctx, defaultWait) {
+    const tick = (j) => {
+      ctx.progress?.(`antigravity job ${j.id}: ${j.status}`);
+      ctx.setStatusMessage?.(`agy job ${j.id} is ${j.status}.`);
+    };
+    if (ctx.asTask) {
+      ctx.onCancel?.(() => jobs.cancel(job));
+      ctx.setStatusMessage?.(`agy job ${job.id} is ${job.status}.`);
+      return jobs.wait(job, job.hardTimeoutMs / 1000 + 120, tick);
+    }
+    return jobs.wait(job, clampWait(args.wait_seconds, defaultWait), tick);
+  }
+
+  async function startTask(args, ctx) {
+    const { error, spec } = prepareTask({ ...args, councilId: undefined, role: undefined });
+    if (error) return text(error, true);
+    const job = jobs.submit(spec);
+    await waitFor(job, args, ctx, 50);
+    const s = summarize_(job);
+    return text(s, (job.status === "failed" && !s.response) || job.status === "cancelled");
+  }
+
+  // ---------- council ----------
+
+  function saveCouncil(c) {
+    const { done, ...data } = c;
+    try {
+      fs.mkdirSync(path.dirname(councilFile(c.id)), { recursive: true });
+      fs.writeFileSync(councilFile(c.id), JSON.stringify(data, null, 2));
+    } catch {
+      /* best effort */
+    }
+  }
+
+  function getCouncil(id) {
+    if (councils.has(id)) return councils.get(id);
+    if (!/^council-[a-f0-9]{8,32}$/.test(id)) return null;
+    try {
+      const c = JSON.parse(fs.readFileSync(councilFile(id), "utf8"));
+      if (!isTerminal(c.status)) {
+        // The server that ran it is gone; the runs themselves were saved.
+        const members = c.memberIds.map((m) => jobs.get(m)).filter(Boolean);
+        if (members.every((j) => isTerminal(j.status)) && (!c.judgeId || isTerminal(jobs.get(c.judgeId)?.status))) {
+          c.status = members.some((j) => j.status === "completed") ? "completed" : "failed";
+          if (!c.judgeId && c.judgeModel) c.errors = [...(c.errors || []), "The server restarted before the judge ran; only the individual answers are available."];
+          c.finishedAt = Date.now();
+          saveCouncil(c);
+        }
+      }
+      return c;
+    } catch {
+      return null;
+    }
+  }
+
+  function summarizeCouncil(c) {
+    const answer = (id) => {
+      const j = jobs.get(id);
+      if (!j) return { job_id: id, status: "unknown" };
+      const s = summarize_(j);
+      return {
+        model: s.model,
+        job_id: s.job_id,
+        status: s.status,
+        ...(s.served_by ? { served_by: s.served_by } : {}),
+        ...(s.misrouted ? { misrouted: s.misrouted } : {}),
+        ...(s.response !== undefined ? { response: s.response } : {}),
+        ...(s.error ? { error: s.error } : {}),
+        ...(s.quota_exhausted ? { quota_exhausted: s.quota_exhausted } : {}),
+      };
+    };
+    const out = {
+      council_id: c.id,
+      status: c.status,
+      elapsed_seconds: Math.round(((c.finishedAt || Date.now()) - c.createdAt) / 1000),
+      cwd: c.cwd,
+      models: c.models,
+      answers: c.memberIds.map(answer),
+      synthesis: c.judgeId ? answer(c.judgeId) : c.judgeModel ? (isTerminal(c.status) ? null : "pending") : "disabled",
+    };
+    if (c.errors?.length) out.errors = c.errors;
+    if (!isTerminal(c.status)) out.next = `Still running. Call antigravity_job with job_id "${c.id}" to wait for it.`;
+    return out;
+  }
+
+  function judgePrompt(c, members) {
+    const answers = members
+      .map((j, i) => `### Answer ${i + 1}: ${j.meta.model} (${j.status})\n\n${j.result?.response || j.result?.error || "(no answer)"}`)
+      .join("\n\n");
+    return [
+      "You are the judge of a council of AI models that answered the same task independently, from the workspace you are in.",
+      `## The task\n\n${c.prompt}`,
+      `## Their answers\n\n${answers}`,
+      "## Your job\n\nCompare the answers. Check disputed or surprising claims against the actual files before trusting them. " +
+        "Then reply with: (1) Consensus: what they agree on. (2) Disagreements, and who is right, with evidence. " +
+        "(3) Errors or omissions you found. (4) Final answer: the best consolidated answer to the task.",
+    ].join("\n\n");
+  }
+
+  async function startCouncil(args, ctx) {
+    const prompt = String(args.prompt || "").trim();
+    if (!prompt) return text("prompt is required.", true);
+    const known = getCatalogue();
+    let models = [...new Set(args.models || [])];
+    if (!models.length) {
+      if (!known) return text("agy could not list its models; pass models explicitly.", true);
+      models = pickCouncilModels(known, quotaNow());
+    }
+    if (models.length < 2 || models.length > 5) return text(`A council needs 2 to 5 different models (got ${models.length}).`, true);
+    const judgeModel = args.judge_model === "none" ? null : args.judge_model || models[0];
+
+    const base = { prompt, cwd: args.cwd, effort: args.effort, add_dirs: args.add_dirs, timeout_seconds: args.timeout_seconds, access: "read-only" };
+    const specs = [];
+    for (const model of models) {
+      const r = prepareTask({ ...base, model, role: "member" });
+      if (r.error) return text(`${model}: ${r.error}`, true);
+      specs.push(r.spec);
+    }
+    if (judgeModel && known && !known.some((m) => m.model === judgeModel)) return text(`Unknown judge_model "${judgeModel}".`, true);
+
+    const c = {
+      id: `council-${crypto.randomBytes(6).toString("hex")}`,
+      kind: "council",
+      status: "running",
+      prompt,
+      cwd: args.cwd,
+      models,
+      judgeModel,
+      memberIds: [],
+      judgeId: null,
+      errors: [],
+      createdAt: Date.now(),
+      finishedAt: null,
+    };
+    for (const s of specs) {
+      s.meta.councilId = c.id;
+      c.memberIds.push(jobs.submit(s).id);
+    }
+    councils.set(c.id, c);
+    saveCouncil(c);
+
+    c.done = (async () => {
+      const members = c.memberIds.map((id) => jobs.get(id));
+      await Promise.all(members.map((j) => j.done));
+      const answered = members.filter((j) => j.status === "completed");
+      if (judgeModel && answered.length && c.status !== "cancelled") {
+        const r = prepareTask({ ...base, prompt: judgePrompt(c, members), model: judgeModel, role: "judge" });
+        if (r.error) c.errors.push(`judge: ${r.error}`);
+        else {
+          r.spec.meta.councilId = c.id;
+          const judge = jobs.submit(r.spec);
+          c.judgeId = judge.id;
+          saveCouncil(c);
+          await judge.done;
+        }
+      }
+      if (c.status !== "cancelled") c.status = answered.length ? "completed" : "failed";
+      c.finishedAt = Date.now();
+      saveCouncil(c);
+      return c;
+    })();
+
+    const cancelAll = () => {
+      c.status = "cancelled";
+      for (const id of [...c.memberIds, c.judgeId].filter(Boolean)) {
+        const j = jobs.get(id);
+        if (j) jobs.cancel(j);
+      }
+    };
+    await waitCouncil(c, args, ctx, 60, cancelAll);
+    const s = summarizeCouncil(c);
+    return text(s, c.status === "failed" || c.status === "cancelled");
+  }
+
+  async function waitCouncil(c, args, ctx, defaultWait, cancelAll) {
+    if (!c.done) return; // loaded from disk: nothing to wait on in this server
+    if (ctx.asTask) ctx.onCancel?.(cancelAll);
+    const seconds = ctx.asTask ? 24 * 3600 : clampWait(args.wait_seconds, defaultWait);
+    let timer;
+    await Promise.race([c.done, new Promise((r) => (timer = setTimeout(r, seconds * 1000)))]);
+    clearTimeout(timer);
+  }
+
+  // ---------- dispatch ----------
+
+  return async function callTool(name, args, ctx = {}) {
+    switch (name) {
+      case "antigravity_task":
+        return startTask(args, ctx);
+      case "antigravity_council":
+        return startCouncil(args, ctx);
+      case "antigravity_job": {
+        const id = String(args.job_id || "");
+        if (id.startsWith("council-")) {
+          const c = getCouncil(id);
+          if (!c) return text(`Unknown council_id "${id}".`, true);
+          const cancelAll = () => {
+            c.status = "cancelled";
+            for (const m of [...c.memberIds, c.judgeId].filter(Boolean)) {
+              const j = jobs.get(m);
+              if (j) jobs.cancel(j);
+            }
+            if (!c.done) {
+              c.finishedAt = Date.now();
+              saveCouncil(c);
+            }
+          };
+          if (args.cancel) cancelAll();
+          else await waitCouncil(c, args, {}, 30, cancelAll);
+          return text(summarizeCouncil(c));
+        }
+        const job = jobs.get(id);
+        if (!job) return text(`Unknown job_id "${id}".`, true);
+        if (args.cancel) {
+          if (!jobs.cancel(job) && !isTerminal(job.status)) return text("This job belongs to another running session and cannot be cancelled from here.", true);
+          return text(summarize_(job));
+        }
+        await jobs.wait(job, clampWait(args.wait_seconds, 30), (j) => ctx.progress?.(`antigravity job ${j.id}: ${j.status}`));
+        return text(summarize_(job));
+      }
+      case "antigravity_jobs": {
+        const limit = Math.min(100, Math.max(1, Number(args.limit) || 20));
+        return text(
+          jobs.list(limit).map((j) => ({
+            job_id: j.id,
+            status: j.status,
+            created: new Date(j.createdAt).toISOString(),
+            conversation_id: j.result?.conversation_id || j.meta?.conversationId || null,
+            model: j.meta?.model || "agy default",
+            access: j.meta?.access,
+            ...(j.meta?.councilId ? { council_id: j.meta.councilId, role: j.meta.role } : {}),
+            cwd: j.cwd,
+            prompt: j.meta?.promptPreview,
+          })),
+        );
+      }
+      case "antigravity_models": {
+        const models = getCatalogue(true);
+        if (!models) return text("agy could not list its models (is it installed and signed in?).", true);
+        const quota = quotaNow();
+        return text({ models, quota, council_default: pickCouncilModels(models, quota) });
+      }
+      case "antigravity_dashboard": {
+        if (!config.dashboard) return text("The dashboard is disabled (AGY_MCP_DASHBOARD=0).", true);
+        if (!dashboard) {
+          const { startDashboard } = await import("./dashboard.mjs");
+          dashboard = await startDashboard({ stateDir: config.stateDir, getBin });
+        }
+        return text({ url: dashboard.url, note: "Local only (127.0.0.1), read-only. The URL carries an access token: share it only with the user." });
+      }
+      default:
+        return text(`Unknown tool: ${name}`, true);
+    }
+  };
 }

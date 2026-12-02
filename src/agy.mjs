@@ -1,6 +1,6 @@
 // Locating and running the Antigravity CLI (agy), and parsing its output.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -23,8 +23,14 @@ export function resolveAgy() {
   );
 }
 
+/** A Node script as AGY_BIN (the tests' fake agy) runs through this Node binary, with no shell. */
+export function agyCommand(bin, args) {
+  return /.(mjs|cjs|js)$/i.test(bin) ? [process.execPath, [bin, ...args]] : [bin, args];
+}
+
 export function runAgySync(bin, args, timeoutMs = 60_000) {
-  const r = spawnSync(bin, args, {
+  const [cmd, argv] = agyCommand(bin, args);
+  const r = spawnSync(cmd, argv, {
     encoding: "utf8",
     windowsHide: true,
     timeout: timeoutMs,
@@ -33,6 +39,27 @@ export function runAgySync(bin, args, timeoutMs = 60_000) {
   });
   if (r.error) throw new Error(`agy ${args.join(" ")} failed: ${r.error.message}`);
   return { status: r.status, stdout: r.stdout || "", stderr: r.stderr || "" };
+}
+
+/** Same as runAgySync without blocking the event loop (used by the dashboard). */
+export function runAgy(bin, args, timeoutMs = 60_000) {
+  const [cmd, argv] = agyCommand(bin, args);
+  return new Promise((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    const child = spawn(cmd, argv, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.stdout.on("data", (d) => (stdout += d));
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ status: null, stdout, stderr: stderr || e.message });
+    });
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    });
+  });
 }
 
 /** `agy models` → [{model, name}] */

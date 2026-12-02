@@ -1,7 +1,7 @@
 {
   "name": "claude-antigravity-mcp",
-  "version": "0.1.0",
-  "description": "Antigravity MCP server (agy MCP): delegate tasks from Claude Code, Codex, Cursor or any MCP client to Google Antigravity (Gemini 4, Claude, GPT) through the official agy CLI. Zero dependencies, Windows-first.",
+  "version": "0.2.0",
+  "description": "Antigravity MCP server (agy MCP): delegate tasks and multi-model councils from Claude Code, Codex, Cursor or any MCP client to Google Antigravity (Gemini 4, Claude, GPT) through the official agy CLI. MCP Tasks, crash-safe jobs, dashboard. Zero dependencies.",
   "type": "module",
   "bin": {
     "claude-antigravity-mcp": "src/cli.mjs"
@@ -9,7 +9,10 @@
   "scripts": {
     "start": "node src/cli.mjs",
     "check": "node src/cli.mjs --check",
-    "test": "node test/smoke.mjs"
+    "install-clients": "node src/cli.mjs install",
+    "dashboard": "node src/cli.mjs dashboard",
+    "test": "node test/smoke.mjs",
+    "test:real": "node test/smoke.mjs --real"
   },
   "engines": {
     "node": ">=20"
@@ -39,7 +42,10 @@
     "codex",
     "cursor",
     "ai-agents",
-    "delegation"
+    "delegation",
+    "mcp-tasks",
+    "multi-agent",
+    "code-review"
   ],
   "bugs": {
     "url": "https://github.com/aristidew1/claude-antigravity-mcp/issues"

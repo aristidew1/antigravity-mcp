@@ -1,0 +1,96 @@
+// Settings: environment variables first, then <stateDir>/config.json, then defaults.
+//
+//   AGY_MCP_STATE_DIR        where jobs, conversations and config.json live
+//   AGY_MCP_ALLOWED_ROOTS    folders agy may work in (separated by ; on Windows, : elsewhere; "*" = anywhere)
+//   AGY_MCP_MAX_ACCESS       highest access level callers may request: read-only | edit | full
+//   AGY_MCP_MAX_CONCURRENT   agy runs at once (default 3)
+//   AGY_MCP_ON_EXIT          keep (default: running jobs finish and stay readable) | cancel
+//   AGY_MCP_DASHBOARD        0 disables the dashboard tool
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const IS_WIN = process.platform === "win32";
+export const ACCESS_LEVELS = ["read-only", "edit", "full"];
+
+export function defaultStateDir() {
+  if (process.env.AGY_MCP_STATE_DIR) return path.resolve(process.env.AGY_MCP_STATE_DIR);
+  if (IS_WIN && process.env.LOCALAPPDATA) return path.join(process.env.LOCALAPPDATA, "claude-antigravity-mcp");
+  return path.join(os.homedir(), ".claude-antigravity-mcp");
+}
+
+function readFileConfig(stateDir) {
+  const file = path.join(stateDir, "config.json");
+  try {
+    return { file, data: JSON.parse(fs.readFileSync(file, "utf8")) };
+  } catch (e) {
+    if (e.code === "ENOENT") return { file, data: {} };
+    throw new Error(`${file} is not valid JSON: ${e.message}`);
+  }
+}
+
+const splitList = (v) =>
+  String(v)
+    .split(path.delimiter)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+export function loadConfig(stateDir = defaultStateDir()) {
+  const { file, data } = readFileConfig(stateDir);
+  const env = process.env;
+
+  let roots = env.AGY_MCP_ALLOWED_ROOTS != null ? splitList(env.AGY_MCP_ALLOWED_ROOTS) : data.allowed_roots;
+  let rootsSource = env.AGY_MCP_ALLOWED_ROOTS != null ? "AGY_MCP_ALLOWED_ROOTS" : data.allowed_roots ? file : "default";
+  if (!Array.isArray(roots) || !roots.length) {
+    roots = [os.homedir(), os.tmpdir()];
+    rootsSource = "default";
+  }
+  const unrestricted = roots.includes("*");
+
+  const maxAccess = env.AGY_MCP_MAX_ACCESS || data.max_access || "full";
+  if (!ACCESS_LEVELS.includes(maxAccess)) throw new Error(`max access must be one of ${ACCESS_LEVELS.join(", ")} (got "${maxAccess}")`);
+
+  return {
+    stateDir,
+    configFile: file,
+    allowedRoots: unrestricted ? null : roots.map((r) => canonical(r) || path.resolve(r)),
+    rootsSource,
+    maxAccess,
+    maxConcurrent: Number(env.AGY_MCP_MAX_CONCURRENT || data.max_concurrent) || 3,
+    onExit: (env.AGY_MCP_ON_EXIT || data.on_exit || "keep") === "cancel" ? "cancel" : "keep",
+    dashboard: (env.AGY_MCP_DASHBOARD ?? String(data.dashboard ?? "1")) !== "0",
+  };
+}
+
+/** Real path with symlinks and junctions resolved, or null if it does not exist. */
+export function canonical(p) {
+  try {
+    return fs.realpathSync.native(path.resolve(p));
+  } catch {
+    return null;
+  }
+}
+
+const norm = (p) => (IS_WIN ? p.toLowerCase() : p);
+
+/** null when `p` is inside an allowed root, otherwise the reason it is refused. */
+export function checkAllowed(p, cfg) {
+  if (!path.isAbsolute(p)) return `not an absolute path: ${p}`;
+  const real = canonical(p);
+  if (!real) return `does not exist: ${p}`;
+  if (!fs.statSync(real).isDirectory()) return `not a folder: ${p}`;
+  if (!cfg.allowedRoots) return null;
+  const inside = cfg.allowedRoots.some((root) => {
+    const r = norm(root.endsWith(path.sep) ? root.slice(0, -1) : root);
+    const x = norm(real);
+    return x === r || x.startsWith(r + path.sep);
+  });
+  if (inside) return null;
+  return (
+    `${p} is outside the allowed folders (${cfg.allowedRoots.join(", ")}). ` +
+    `Add its parent to "allowed_roots" in ${cfg.configFile}, or to AGY_MCP_ALLOWED_ROOTS in the MCP server env.`
+  );
+}
+
+export const accessAllowed = (access, cfg) => ACCESS_LEVELS.indexOf(access) <= ACCESS_LEVELS.indexOf(cfg.maxAccess);

@@ -1,0 +1,12 @@
+{
+  "name": "antigravity",
+  "description": "Google Antigravity (agy) for Claude Code: an MCP server plus a delegation skill.",
+  "owner": { "name": "aristidew1" },
+  "plugins": [
+    {
+      "name": "antigravity-mcp",
+      "source": "./",
+      "description": "Delegate tasks, reviews and multi-model councils to Google Antigravity (Gemini 4, Claude, GPT) through the official agy CLI."
+    }
+  ]
+}
