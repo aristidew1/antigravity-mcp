@@ -1,7 +1,8 @@
 {
-  "name": "antigravity-mcp",
+  "name": "@aristidew1/antigravity-mcp",
   "version": "0.3.0",
   "description": "Google Antigravity MCP server for Claude Code, Codex and Cursor. Delegate AI coding tasks via the official agy CLI, with quota-aware routing, model verification, git worktree isolation, crash-safe async jobs and zero dependencies.",
+  "mcpName": "io.github.aristidew1/antigravity-mcp",
   "type": "module",
   "bin": {
     "antigravity-mcp": "src/cli.mjs"
@@ -53,5 +54,20 @@
   ],
   "bugs": {
     "url": "https://github.com/aristidew1/antigravity-mcp/issues"
+  },
+  "files": [
+    "src/",
+    "hooks/",
+    "skills/",
+    ".claude-plugin/",
+    "assets/icon.png",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "llms.txt",
+    "AGENTS.md"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }
